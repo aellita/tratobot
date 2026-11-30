@@ -21,6 +21,7 @@ from ..services.monthly_chart import (
     build_monthly_card_input,
     render_monthly_card_png,
 )
+from .keyboards import get_monthly_card_actions_keyboard
 from .rich_api import edit_widget_data, send_widget
 from .widget_cache import get_widget_msg, send_or_update_photo, set_widget_msg
 
@@ -94,8 +95,14 @@ async def send_monthly_chart(
         current_limit=current_limit,
     )
     png_bytes = await asyncio.to_thread(render_monthly_card_png, input_data)
+    reply_markup = get_monthly_card_actions_keyboard(budget.id) if budget.id is not None else None
     message_id = await send_or_update_photo(
-        bot, telegram_id, chat_id, png_bytes, force_new=force_new
+        bot,
+        telegram_id,
+        chat_id,
+        png_bytes,
+        force_new=force_new,
+        reply_markup=reply_markup,
     )
     if message_id is None:
         logger.error("Monthly PNG delivery failed for %s", telegram_id)

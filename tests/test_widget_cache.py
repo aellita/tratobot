@@ -76,6 +76,28 @@ class TestSendOrUpdatePhoto:
         bot.send_photo.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_send_new_photo_passes_reply_markup(self):
+        bot = MagicMock()
+        bot.send_photo = AsyncMock(return_value=MagicMock(message_id=123))
+        keyboard = MagicMock()
+
+        await send_or_update_photo(bot, 123, 456, b"png", reply_markup=keyboard)
+
+        assert bot.send_photo.await_args.kwargs["reply_markup"] is keyboard
+
+    @pytest.mark.asyncio
+    async def test_edit_existing_photo_passes_reply_markup(self):
+        set_photo_msg(123, 456, 789)
+        bot = MagicMock()
+        bot.edit_message_media = AsyncMock(return_value=MagicMock())
+        bot.send_photo = AsyncMock()
+        keyboard = MagicMock()
+
+        await send_or_update_photo(bot, 123, 456, b"png", reply_markup=keyboard)
+
+        assert bot.edit_message_media.await_args.kwargs["reply_markup"] is keyboard
+
+    @pytest.mark.asyncio
     async def test_edit_existing_photo(self):
         set_photo_msg(123, 456, 789)
         bot = MagicMock()

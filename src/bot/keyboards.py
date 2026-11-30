@@ -316,3 +316,45 @@ def get_monthly_nav_keyboard(
     if not settings.EXPENSE_SIMPLE_CHECK:
         buttons.append([InlineKeyboardButton(text=phrases.BTN_BACK, callback_data="menu_stats")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_monthly_card_actions_keyboard(budget_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=phrases.BTN_MONTHLY_BY_CATEGORY,
+                    callback_data=f"mreport:cats:{budget_id}",
+                ),
+                InlineKeyboardButton(
+                    text=phrases.BTN_MONTHLY_DETAILS,
+                    callback_data=f"mreport:details:{budget_id}",
+                ),
+            ]
+        ]
+    )
+
+
+def get_hide_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=phrases.BTN_HIDE, callback_data="mreport:hide")]
+        ]
+    )
+
+
+def get_category_expand_keyboard(budget_id: int, total_count: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=phrases.BTN_MONTHLY_SHOW_ALL.format(count=total_count),
+                    callback_data=f"mreport:cats_all:{budget_id}",
+                ),
+                InlineKeyboardButton(
+                    text=phrases.BTN_HIDE,
+                    callback_data="mreport:hide",
+                ),
+            ]
+        ]
+    )

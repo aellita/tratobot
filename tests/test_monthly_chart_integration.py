@@ -197,6 +197,9 @@ async def test_send_monthly_chart_png_is_primary(db_session, test_budget):
     assert result == "png"
     mock_send.assert_awaited_once()
     assert mock_send.await_args.kwargs["force_new"] is True
+    keyboard = mock_send.await_args.kwargs["reply_markup"]
+    assert keyboard.inline_keyboard[0][0].callback_data == f"mreport:cats:{test_budget.id}"
+    assert keyboard.inline_keyboard[0][1].callback_data == f"mreport:details:{test_budget.id}"
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ import logging
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import BufferedInputFile, InputMediaPhoto
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, InputMediaPhoto
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +78,7 @@ async def send_or_update_photo(
     chat_id: int,
     png_bytes: bytes,
     force_new: bool = False,
+    reply_markup: InlineKeyboardMarkup | None = None,
 ) -> int | None:
     """Send new photo or update existing one with proper locking and fallback.
 
@@ -87,6 +88,7 @@ async def send_or_update_photo(
         chat_id: Chat ID
         png_bytes: PNG image bytes
         force_new: Ignore the cached message and send a fresh photo
+        reply_markup: Optional inline keyboard attached to the photo
 
     Returns:
         message_id of sent/updated photo, or None on failure
@@ -104,6 +106,7 @@ async def send_or_update_photo(
                     media=InputMediaPhoto(
                         media=BufferedInputFile(png_bytes, filename="report.png")
                     ),
+                    reply_markup=reply_markup,
                 )
                 logger.debug("Photo updated for %s in chat %s", telegram_id, chat_id)
                 return cached_msg_id
@@ -116,6 +119,7 @@ async def send_or_update_photo(
         msg = await bot.send_photo(
             chat_id=chat_id,
             photo=BufferedInputFile(png_bytes, filename="report.png"),
+            reply_markup=reply_markup,
             disable_notification=True,
         )
         _photo_cache[(telegram_id, chat_id)] = msg.message_id

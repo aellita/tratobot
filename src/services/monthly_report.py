@@ -12,16 +12,36 @@ from ..db.models.models import (
     Wishlist,
 )
 from ..utils import phrases
-from ..utils.helpers import get_msk_now, period_total_days
+from ..utils.helpers import get_msk_now, period_total_days, safe
 
 # ─── Russian month helpers ───
 _RUS_MONTHS = [
-    "января", "февраля", "марта", "апреля", "мая", "июня",
-    "июля", "августа", "сентября", "октября", "ноября", "декабря"
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
 ]
 _RUS_MONTHS_GENITIVE = [
-    "январь", "февраль", "март", "апрель", "май", "июнь",
-    "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"
+    "январь",
+    "февраль",
+    "март",
+    "апрель",
+    "май",
+    "июнь",
+    "июль",
+    "август",
+    "сентябрь",
+    "октябрь",
+    "ноябрь",
+    "декабрь",
 ]
 
 
@@ -40,6 +60,29 @@ def _format_rus_period(start: datetime, end: datetime, start_day: int) -> str:
     if start_day == 1:
         return f"{_format_rus_month_nominative(start)} {start.year}"
     return f"{start.day} {_format_rus_month(start)} — {end.day} {_format_rus_month(end)} {end.year}"
+
+
+def _short_period_label(start: datetime, end: datetime) -> str:
+    if start.year == end.year:
+        return f"{start.strftime('%d.%m')}–{end.strftime('%d.%m')}.{start.year}"
+    return f"{start.strftime('%d.%m.%Y')}–{end.strftime('%d.%m.%Y')}"
+
+
+def _fmt_money(value: float) -> str:
+    return f"{int(round(value)):,}".replace(",", " ")
+
+
+def _plural_ru(n: int, forms: tuple[str, str, str]) -> str:
+    n = abs(n) % 100
+    n1 = n % 10
+    if 11 <= n <= 14:
+        return forms[2]
+    if n1 == 1:
+        return forms[0]
+    if 2 <= n1 <= 4:
+        return forms[1]
+    return forms[2]
+
 
 TOTEM_MAP: list[tuple[list[str], str, str, str]] = [
     (
@@ -109,6 +152,14 @@ async def get_all_budgets(telegram_id: int) -> list[Budget]:
             select(Budget).where(Budget.telegram_id == telegram_id).order_by(Budget.month.desc())
         )
         return list(result.scalars().all())
+
+
+async def get_budget_by_id(telegram_id: int, budget_id: int) -> Budget | None:
+    async with async_session_maker() as session:
+        result = await session.execute(
+            select(Budget).where(Budget.id == budget_id, Budget.telegram_id == telegram_id)
+        )
+        return result.scalar_one_or_none()
 
 
 async def get_average_expenses(telegram_id: int) -> float:
@@ -285,9 +336,7 @@ def format_summary_text(data: dict, label: str = "") -> str:
     )
     header_text = label or period_label
     if active:
-        header_text += phrases.MONTHLY_IN_PROGRESS.format(
-            period=_format_rus_month(period_start)
-        )
+        header_text += phrases.MONTHLY_IN_PROGRESS.format(period=_format_rus_month(period_start))
 
     parts: list[str] = [f"<h2>{phrases.MONTHLY_HEADER.format(period_label=_esc(header_text))}</h2>"]
 
@@ -413,6 +462,142 @@ def format_summary_text(data: dict, label: str = "") -> str:
     )
 
     return "\n".join(parts)
+
+
+async def build_category_report(
+    telegram_id: int,
+    budget: Budget,
+    *,
+    expanded: bool = False,
+) -> tuple[str, int, bool]:
+    """Compact category report: top-5 by default, full list when expanded."""
+    period_start, period_end = get_period_dates(budget)
+    breakdown = await get_category_breakdown(telegram_id, period_start, period_end)
+    total = sum(amount for _, _, amount in breakdown) if breakdown else 0.0
+    header = phrases.MONTHLY_CATS_HEADER.format(
+        period=_short_period_label(period_start, period_end)
+    )
+    if not breakdown or total <= 0:
+        return f"<b>{header}</b>\n\n{phrases.MONTHLY_CATS_EMPTY}", 0, False
+
+    total_count = len(breakdown)
+    collapsed = total_count > 6 and not expanded
+    visible = breakdown[:5] if collapsed else breakdown
+
+    def render_line(name: str | None, count: int, amount: float) -> str:
+        pct = int(round(amount / total * 100)) if total > 0 else 0
+        checks = _plural_ru(count, ("чек", "чека", "чеков"))
+        return phrases.MONTHLY_CATS_LINE.format(
+            name=safe(name or phrases.DEFAULT_CATEGORY[1]),
+            amount=_fmt_money(amount),
+            pct=pct,
+            count=count,
+            checks=checks,
+        )
+
+    lines = [f"<b>{header}</b>", ""]
+    lines.extend(render_line(name, count, amount) for name, count, amount in visible)
+
+    if collapsed:
+        rest = breakdown[5:]
+        rest_sum = sum(amount for _, _, amount in rest)
+        rest_pct = int(round(rest_sum / total * 100)) if total > 0 else 0
+        lines.extend(
+            [
+                "",
+                phrases.MONTHLY_CATS_MORE.format(
+                    count=len(rest),
+                    categories=_plural_ru(len(rest), ("категория", "категории", "категорий")),
+                    amount=_fmt_money(rest_sum),
+                    pct=rest_pct,
+                ),
+            ]
+        )
+
+    lines.extend(["", phrases.MONTHLY_CATS_TOTAL.format(amount=_fmt_money(total))])
+    text = "\n".join(lines)
+
+    if expanded and len(text) > 3900:
+        for keep in range(len(visible), -1, -1):
+            candidate = [f"<b>{header}</b>", ""]
+            candidate.extend(
+                render_line(name, count, amount) for name, count, amount in visible[:keep]
+            )
+            omitted = total_count - keep
+            if omitted > 0:
+                candidate.extend(
+                    [
+                        "",
+                        phrases.MONTHLY_CATS_TRUNCATED.format(
+                            count=omitted,
+                            categories=_plural_ru(omitted, ("категория", "категории", "категорий")),
+                        ),
+                    ]
+                )
+            candidate.extend(["", phrases.MONTHLY_CATS_TOTAL.format(amount=_fmt_money(total))])
+            result = "\n".join(candidate)
+            if len(result) <= 3900:
+                return result, total_count, False
+
+    return text, total_count, collapsed
+
+
+async def build_calculation_details_text(telegram_id: int, budget: Budget) -> str:
+    """Transparent period math using the canonical remaining-money helpers."""
+    from .budget_service import (
+        get_base_daily_limit,
+        get_daily_pred,
+        get_money_for_life,
+        get_money_for_life_raw,
+        get_period_spent,
+    )
+
+    period_start, period_end = get_period_dates(budget)
+    spent = await get_period_spent(telegram_id, budget)
+    remaining = get_money_for_life(budget, spent)
+    raw_remaining = get_money_for_life_raw(budget, spent)
+    active = is_period_active(budget)
+    today = get_msk_now()
+    total_days = period_total_days(budget.month, budget.period_start_day or 1)
+    days_left = budget.days_remaining
+
+    if active:
+        passed = max(1, min((today.date() - period_start.date()).days + 1, total_days))
+        daily = get_daily_pred(remaining, days_left)
+        daily_line = phrases.MONTHLY_CALC_DAILY.format(amount=_fmt_money(daily))
+    else:
+        passed = total_days if today.date() > period_end.date() else 0
+        base_limit = await get_base_daily_limit(budget)
+        daily_line = phrases.MONTHLY_CALC_DAILY_BASE.format(amount=_fmt_money(base_limit))
+
+    period_label = _short_period_label(period_start, period_end)
+    lines = [
+        f"<b>{phrases.MONTHLY_CALC_HEADER.format(period=period_label)}</b>",
+        "",
+        phrases.MONTHLY_CALC_INCOME.format(amount=_fmt_money(float(budget.total_income))),
+    ]
+    mandatory = float(budget.mandatory_payments or 0)
+    if mandatory > 0:
+        lines.append(phrases.MONTHLY_CALC_MANDATORY.format(amount=_fmt_money(mandatory)))
+    lines.append(phrases.MONTHLY_CALC_SPENT.format(amount=_fmt_money(spent)))
+    if raw_remaining < 0:
+        lines.append(phrases.MONTHLY_CALC_OVERRUN.format(amount=_fmt_money(abs(raw_remaining))))
+    lines.extend(
+        [
+            phrases.MONTHLY_CALC_REMAINING.format(amount=_fmt_money(remaining)),
+            daily_line,
+            phrases.MONTHLY_CALC_PASSED.format(
+                passed=passed,
+                days=_plural_ru(passed, ("день", "дня", "дней")),
+                total=total_days,
+            ),
+            phrases.MONTHLY_CALC_LEFT.format(
+                left=days_left,
+                days=_plural_ru(days_left, ("день", "дня", "дней")),
+            ),
+        ]
+    )
+    return "\n".join(lines)
 
 
 async def build_summary_data(telegram_id: int, budget: Budget) -> dict:
