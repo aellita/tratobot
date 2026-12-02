@@ -61,7 +61,6 @@ def _callback(data: str, telegram_id: int = 99999, message_id: int = 100) -> Mag
     callback.answer = AsyncMock()
     callback.bot.send_message = AsyncMock(return_value=MagicMock(message_id=501))
     callback.bot.edit_message_text = AsyncMock()
-    callback.bot.edit_message_reply_markup = AsyncMock()
     callback.message.delete = AsyncMock()
     callback.message.edit_reply_markup = AsyncMock()
     return callback
@@ -202,7 +201,9 @@ async def test_calculation_details_closed_uses_base_daily_limit(db_session):
 
 
 @pytest.mark.asyncio
-async def test_categories_handler_sends_rich_table_and_restores_card(db_session, test_budget):
+async def test_categories_handler_sends_rich_table_and_leaves_card_untouched(
+    db_session, test_budget
+):
     for index in range(7):
         await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
     callback = _callback(f"mreport:cats:{test_budget.id}")
@@ -218,8 +219,8 @@ async def test_categories_handler_sends_rich_table_and_restores_card(db_session,
     buttons = keyboard.inline_keyboard[0]
     assert [button.text for button in buttons] == ["Все категории (7)", "Скрыть"]
     assert get_child_msg(456, 100) == (999, "rich")
-    callback.bot.edit_message_reply_markup.assert_awaited_once()
-    assert callback.bot.edit_message_reply_markup.await_args.kwargs["message_id"] == 100
+    callback.message.edit_reply_markup.assert_not_awaited()
+    callback.message.delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -272,8 +273,6 @@ async def test_categories_all_edits_child_and_leaves_hide(db_session, test_budge
     assert "Категория 7" in mock_edit.await_args.args[3]
     keyboard = mock_edit.await_args.args[4]
     assert [button.text for button in keyboard.inline_keyboard[0]] == ["Скрыть"]
-    callback.bot.edit_message_reply_markup.assert_awaited_once()
-    assert callback.bot.edit_message_reply_markup.await_args.kwargs["message_id"] == 100
 
 
 @pytest.mark.asyncio
@@ -305,7 +304,7 @@ async def test_details_edits_open_category_child(db_session, test_budget):
 
     mock_send.assert_not_awaited()
     mock_edit.assert_awaited_once()
-    assert "Детали расчёта" in mock_edit.await_args.args[3]
+    assert "Детали расчета" in mock_edit.await_args.args[3]
     keyboard = mock_edit.await_args.args[4]
     assert [button.text for button in keyboard.inline_keyboard[0]] == ["Скрыть"]
     assert get_child_msg(456, 100) == (999, "rich")
@@ -320,7 +319,7 @@ async def test_details_sends_rich_when_no_child(db_session, test_budget):
         await monthly_details(callback, _state())
 
     mock_send.assert_awaited_once()
-    assert "Детали расчёта" in mock_send.await_args.args[2]
+    assert "Детали расчета" in mock_send.await_args.args[2]
     assert get_child_msg(456, 100) == (999, "rich")
 
 
@@ -388,8 +387,6 @@ async def test_hide_clears_child_and_swallows_bad_request(test_budget):
     callback.answer.assert_awaited_once()
     callback.message.delete.assert_awaited_once()
     callback.message.edit_reply_markup.assert_awaited_once_with(reply_markup=None)
-    callback.bot.edit_message_reply_markup.assert_awaited_once()
-    assert callback.bot.edit_message_reply_markup.await_args.kwargs["message_id"] == 100
     assert get_child_msg(456, 100) is None
 
 
@@ -419,7 +416,7 @@ async def test_monthly_keyboard_is_auto_tracked():
         inline_keyboard=[
             [
                 InlineKeyboardButton(text="По категориям", callback_data="mreport:cats:1"),
-                InlineKeyboardButton(text="Детали расчёта", callback_data="mreport:details:1"),
+                InlineKeyboardButton(text="Детали расчета", callback_data="mreport:details:1"),
             ]
         ]
     )
@@ -473,4 +470,63 @@ async def test_categories_all_falls_back_when_child_deleted(db_session, test_bud
 
     mock_send.assert_awaited_once()
     assert get_child_msg(456, 100) == (1000, "rich")
-    callback.bot.edit_message_reply_markup.assert_awaited_once()
+
+
+def test_monthly_report_callbacks_skip_auto_clean():
+    from src.bot.middleware import _is_monthly_report_action
+
+    assert _is_monthly_report_action("mreport:cats:1") is True
+    assert _is_monthly_report_action("mreport:details:1") is True
+    assert _is_monthly_report_action("mreport:cats_all:1") is True
+    assert _is_monthly_report_action("mreport:hide") is True
+    assert _is_monthly_report_action("monthly_prev") is True
+    assert _is_monthly_report_action("monthly_next") is True
+    assert _is_monthly_report_action("monthly_refresh") is True
+    assert _is_monthly_report_action("menu_stats") is False
+    assert _is_monthly_report_action("menu_monthly_report") is False
+    assert _is_monthly_report_action(None) is False
+
+
+@pytest.mark.asyncio
+async def test_cleanup_middleware_keeps_monthly_keyboards_during_report():
+    from datetime import datetime
+
+    from aiogram.types import CallbackQuery, Chat, Message, User
+
+    from src.bot.middleware import KeyboardCleanupMiddleware, _last_keyboard
+
+    bot = MagicMock()
+    bot.edit_message_reply_markup = AsyncMock()
+    message = Message(
+        message_id=100,
+        date=datetime(2026, 12, 2, 12, 0, 0),
+        chat=Chat(id=456, type="private"),
+    )
+    callback = CallbackQuery(
+        id="cb1",
+        from_user=User(id=99999, is_bot=False, first_name="Test"),
+        chat_instance="chat",
+        data="mreport:details:1",
+        message=message,
+    )
+    _last_keyboard[456] = {100}
+    middleware = KeyboardCleanupMiddleware()
+    handler = AsyncMock()
+
+    await middleware(handler, callback, {"bot": bot})
+
+    handler.assert_awaited_once()
+    bot.edit_message_reply_markup.assert_not_awaited()
+    assert _last_keyboard[456] == {100}
+
+    other = CallbackQuery(
+        id="cb2",
+        from_user=User(id=99999, is_bot=False, first_name="Test"),
+        chat_instance="chat",
+        data="menu_stats",
+        message=message,
+    )
+    await middleware(handler, other, {"bot": bot})
+
+    bot.edit_message_reply_markup.assert_awaited_once()
+    assert 456 not in _last_keyboard

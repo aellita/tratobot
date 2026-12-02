@@ -15,11 +15,19 @@ logger = logging.getLogger(__name__)
 # ── Global keyboard tracking cache (chat_id → set[message_id]) ──────────
 # Stores up to 5 recent inline keyboards per chat so that concurrent
 # sends (e.g. morning 08:00 + status) don't overwrite each other.
-# Entries are removed on pop() when the user's next action triggers
-# KeyboardCleanupMiddleware, so no TTL is needed.
+# Entries are removed on the next non-report user action. Monthly report
+# callbacks intentionally keep their keyboards until the user leaves the flow.
 
 _last_keyboard: dict[int, set[int]] = {}
 _locks: dict[int, asyncio.Lock] = {}
+
+MONTHLY_NAV_CALLBACKS = frozenset({"monthly_refresh", "monthly_prev", "monthly_next"})
+
+
+def _is_monthly_report_action(data: str | None) -> bool:
+    if not data:
+        return False
+    return data.startswith("mreport:") or data in MONTHLY_NAV_CALLBACKS
 
 
 def _get_lock(chat_id: int) -> asyncio.Lock:
@@ -48,6 +56,8 @@ class KeyboardCleanupMiddleware(BaseMiddleware):
         if isinstance(event, Message):
             chat_id = event.chat.id
         elif isinstance(event, CallbackQuery) and event.message:
+            if _is_monthly_report_action(event.data):
+                return await handler(event, data)
             chat_id = event.message.chat.id
 
         if chat_id is not None:

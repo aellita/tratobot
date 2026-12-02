@@ -29,7 +29,6 @@ from ..rich_api import edit_rich_message_ex, send_rich_message
 from ..widget_cache import (
     clear_child_msg,
     get_card_for_child,
-    get_child_budget,
     get_child_msg,
     get_user_lock,
     set_child_msg,
@@ -78,34 +77,6 @@ async def _build_report_caption(
     caption = format_summary_caption(data)
     has_prev, has_next, prev_label, next_label = _nav_labels(budgets, budget_idx)
     return caption, has_prev, has_next, prev_label, next_label
-
-
-async def _build_card_keyboard(telegram_id: int, budget_id: int):
-    budgets = await get_all_budgets(telegram_id)
-    idx = next((i for i, b in enumerate(budgets) if b.id == budget_id), None)
-    if idx is None:
-        return get_monthly_card_actions_keyboard(budget_id, show_refresh=True)
-    has_prev, has_next, prev_label, next_label = _nav_labels(budgets, idx)
-    return get_monthly_card_actions_keyboard(
-        budget_id,
-        has_prev=has_prev,
-        has_next=has_next,
-        prev_label=prev_label,
-        next_label=next_label,
-        show_refresh=True,
-    )
-
-
-async def _restore_card_keyboard(callback: CallbackQuery, budget_id: int, card_id: int) -> None:
-    keyboard = await _build_card_keyboard(callback.from_user.id, budget_id)
-    try:
-        await callback.bot.edit_message_reply_markup(
-            chat_id=callback.message.chat.id,
-            message_id=card_id,
-            reply_markup=keyboard,
-        )
-    except Exception:
-        logger.info("Monthly card keyboard restore failed for %s", card_id)
 
 
 async def _send_chart_for_index(
@@ -420,12 +391,8 @@ async def monthly_categories(callback: CallbackQuery, state: FSMContext):
         await _send_child(
             callback, phrases.MONTHLY_REPORT_GONE, phrases.MONTHLY_REPORT_GONE, get_hide_keyboard()
         )
-        await _restore_card_keyboard(callback, budget_id, card_id)
         return
-    try:
-        await _upsert_category_child(callback, budget, expanded=False, card_id=card_id)
-    finally:
-        await _restore_card_keyboard(callback, budget.id, card_id)
+    await _upsert_category_child(callback, budget, expanded=False, card_id=card_id)
 
 
 @router.callback_query(F.data.startswith("mreport:cats_all:"))
@@ -444,14 +411,9 @@ async def monthly_categories_all(callback: CallbackQuery, state: FSMContext):
         await _send_child(
             callback, phrases.MONTHLY_REPORT_GONE, phrases.MONTHLY_REPORT_GONE, get_hide_keyboard()
         )
-        if card_id is not None:
-            await _restore_card_keyboard(callback, budget_id, card_id)
         return
     if card_id is not None:
-        try:
-            await _upsert_category_child(callback, budget, expanded=True, card_id=card_id)
-        finally:
-            await _restore_card_keyboard(callback, budget.id, card_id)
+        await _upsert_category_child(callback, budget, expanded=True, card_id=card_id)
         return
     rich_text, _, _ = await build_category_report(tg_id, budget, expanded=True)
     plain_text, _, _ = await build_category_report_plain(tg_id, budget, expanded=True)
@@ -476,25 +438,21 @@ async def monthly_details(callback: CallbackQuery, state: FSMContext):
         await _send_child(
             callback, phrases.MONTHLY_REPORT_GONE, phrases.MONTHLY_REPORT_GONE, get_hide_keyboard()
         )
-        await _restore_card_keyboard(callback, budget_id, card_id)
         return
     text = await build_calculation_details_text(tg_id, budget)
     keyboard = get_hide_keyboard()
-    try:
-        async with get_user_lock(tg_id):
-            child = get_child_msg(chat_id, card_id)
-            if child is not None:
-                child_id, kind = child
-                if await _edit_child(callback, child_id, kind, text, text, keyboard):
-                    set_child_msg(chat_id, card_id, child_id, kind, budget_id)
-                else:
-                    child_id, kind = await _send_child(callback, text, text, keyboard)
-                    set_child_msg(chat_id, card_id, child_id, kind, budget_id)
+    async with get_user_lock(tg_id):
+        child = get_child_msg(chat_id, card_id)
+        if child is not None:
+            child_id, kind = child
+            if await _edit_child(callback, child_id, kind, text, text, keyboard):
+                set_child_msg(chat_id, card_id, child_id, kind, budget_id)
             else:
                 child_id, kind = await _send_child(callback, text, text, keyboard)
                 set_child_msg(chat_id, card_id, child_id, kind, budget_id)
-    finally:
-        await _restore_card_keyboard(callback, budget_id, card_id)
+        else:
+            child_id, kind = await _send_child(callback, text, text, keyboard)
+            set_child_msg(chat_id, card_id, child_id, kind, budget_id)
 
 
 @router.callback_query(F.data == "mreport:hide")
@@ -503,7 +461,6 @@ async def monthly_hide(callback: CallbackQuery):
     chat_id = callback.message.chat.id
     child_id = callback.message.message_id
     card_id = get_card_for_child(chat_id, child_id)
-    budget_id = get_child_budget(chat_id, card_id) if card_id is not None else None
     try:
         await callback.message.delete()
     except TelegramBadRequest:
@@ -516,5 +473,3 @@ async def monthly_hide(callback: CallbackQuery):
         logger.info("Monthly details message is inaccessible")
     if card_id is not None:
         clear_child_msg(chat_id, card_id)
-        if budget_id is not None:
-            await _restore_card_keyboard(callback, budget_id, card_id)

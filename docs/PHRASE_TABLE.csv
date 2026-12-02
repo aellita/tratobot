@@ -240,7 +240,7 @@ MONTHLY_TABLE_COL_AMOUNT,monthly_report,message,message,monthly_summary / format
 MONTHLY_TOTAL_LABEL,monthly_report,message,message,monthly_summary / format_summary_text,MONTHLY_TOTAL,MONTHLY_TOTAL,conditional (if/elif),USED,688,"""Итого: {amount} ₽"""
 MONTHLY_ROUNDING_LABEL,monthly_report,message,message,monthly_summary / format_summary_text,monthly_report,,conditional (if/elif),USED,689,"""Округления за период: +{amount} ₽"""
 MONTHLY_PERIOD_LABEL,monthly_report,message,message,monthly_summary / format_summary_text,monthly_report,,conditional (if/elif),USED,690,"""Период: {label}"""
-MONTHLY_DETAILS_SUMMARY,monthly_report,message,message,monthly_summary / format_summary_text,MONTHLY_DETAILS,MONTHLY_DETAILS,conditional (if/elif),USED,691,"""Детали расчёта"""
+MONTHLY_DETAILS_SUMMARY,monthly_report,message,message,monthly_summary / format_summary_text,MONTHLY_DETAILS,MONTHLY_DETAILS,conditional (if/elif),USED,691,"""Детали расчета"""
 ROLLOVER_OFFER,rollover,message,message,period_end+1 morning + rollover_keep/edit,rollover,,conditional (if/elif),USED,693,"""🎯 План на новый период (с {old_date}-го числа):\n""\n    ""На основе прошлых месяцев твой средний чек — {avg:;.0f} ₽.\n""\n    ""Оставляем доход {old_income:;.0f} ₽ и старые лимиты?"""
 ROLLOVER_CONFIRMED,rollover,message,message,period_end+1 morning + rollover_keep/edit,rollover,,conditional (if/elif),USED,698,"""✅ План продлён. Твой свежий лимит на сутки — {daily_limit} ₽. Поехали. 🚀"""
 MENU_KEYWORDS,common,internal,message,global greeting / fallback,common,,conditional (if/elif),USED,701,"{""меню""; ""помощь""; ""настройки""; ""статус""; ""статистика""; ""назад""; ""отмена""}"
