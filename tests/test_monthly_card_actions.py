@@ -1,10 +1,9 @@
 """Tests for monthly card inline actions: categories, details, hide."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from src.bot.handlers.monthly_summary import (
     monthly_categories,
@@ -12,13 +11,21 @@ from src.bot.handlers.monthly_summary import (
     monthly_details,
     monthly_hide,
 )
-from src.bot.middleware import _is_monthly_action_keyboard
+from src.bot.widget_cache import clear_all, get_child_msg, set_child_msg
 from src.db.models.models import Budget, Category, Expense
 from src.services.monthly_report import (
     build_calculation_details_text,
     build_category_report,
+    build_category_report_plain,
     get_period_dates,
 )
+
+
+@pytest.fixture(autouse=True)
+def _clean_cache():
+    clear_all(99999, 456)
+    yield
+    clear_all(99999, 456)
 
 
 async def _add_category(
@@ -45,16 +52,18 @@ async def _add_category(
     return category
 
 
-def _callback(data: str, telegram_id: int = 99999) -> MagicMock:
+def _callback(data: str, telegram_id: int = 99999, message_id: int = 100) -> MagicMock:
     callback = MagicMock()
     callback.data = data
     callback.from_user.id = telegram_id
     callback.message.chat.id = 456
+    callback.message.message_id = message_id
     callback.answer = AsyncMock()
-    callback.bot.send_message = AsyncMock()
-    callback.message.edit_text = AsyncMock()
-    callback.message.edit_reply_markup = AsyncMock()
+    callback.bot.send_message = AsyncMock(return_value=MagicMock(message_id=501))
+    callback.bot.edit_message_text = AsyncMock()
+    callback.bot.edit_message_reply_markup = AsyncMock()
     callback.message.delete = AsyncMock()
+    callback.message.edit_reply_markup = AsyncMock()
     return callback
 
 
@@ -64,8 +73,22 @@ def _state() -> MagicMock:
     return state
 
 
+def _patch_rich_send(message_id: int = 999):
+    return patch(
+        "src.bot.handlers.monthly_summary.send_rich_message",
+        new=AsyncMock(return_value={"message_id": message_id}),
+    )
+
+
+def _patch_rich_edit(result=None, error=None):
+    return patch(
+        "src.bot.handlers.monthly_summary.edit_rich_message_ex",
+        new=AsyncMock(return_value=(result, error)),
+    )
+
+
 @pytest.mark.asyncio
-async def test_category_report_shows_all_when_six_or_less(db_session, test_budget):
+async def test_category_table_shows_all_when_six_or_less(db_session, test_budget):
     for index in range(6):
         await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
 
@@ -73,13 +96,17 @@ async def test_category_report_shows_all_when_six_or_less(db_session, test_budge
 
     assert total_count == 6
     assert collapsed is False
-    assert text.count("•") == 6
+    assert "<table" in text
+    assert "Категория" in text
+    assert "Операций" in text
+    assert "Сумма" in text
+    assert "Категория 6" in text
     assert "Ещё" not in text
-    assert "Итого:" in text
+    assert "Итого" in text
 
 
 @pytest.mark.asyncio
-async def test_category_report_uses_top_five_and_rest_line(db_session, test_budget):
+async def test_category_table_uses_top_five_and_rest_line(db_session, test_budget):
     amounts = [8000.0, 7000.0, 6000.0, 5000.0, 4000.0, 3000.0, 2000.0, 1000.0]
     for index, amount in enumerate(amounts):
         await _add_category(db_session, test_budget, f"Категория {index + 1}", [amount])
@@ -88,13 +115,14 @@ async def test_category_report_uses_top_five_and_rest_line(db_session, test_budg
 
     assert total_count == 8
     assert collapsed is True
-    assert text.count("•") == 5
+    assert "Категория 5" in text
     assert "Категория 6" not in text
-    assert "Ещё 3 категории — 6 000 ₽ · 17%" in text
+    assert "Ещё 3 категории — 6 000 ₽" in text
+    assert "· 17%" not in text
 
 
 @pytest.mark.asyncio
-async def test_category_report_expanded_shows_full_list(db_session, test_budget):
+async def test_category_table_expanded_shows_full_list(db_session, test_budget):
     for index in range(8):
         await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
 
@@ -102,12 +130,13 @@ async def test_category_report_expanded_shows_full_list(db_session, test_budget)
 
     assert total_count == 8
     assert collapsed is False
-    assert text.count("•") == 8
+    assert "Категория 6" in text
+    assert "Категория 8" in text
     assert "Ещё" not in text
 
 
 @pytest.mark.asyncio
-async def test_category_report_empty_period(db_session, test_budget):
+async def test_category_table_empty_period(db_session, test_budget):
     text, total_count, collapsed = await build_category_report(99999, test_budget)
 
     assert total_count == 0
@@ -116,12 +145,17 @@ async def test_category_report_empty_period(db_session, test_budget):
 
 
 @pytest.mark.asyncio
-async def test_category_report_pluralizes_checks(db_session, test_budget):
-    await _add_category(db_session, test_budget, "Еда", [100.0, 200.0])
+async def test_category_plain_fallback_is_table_like(db_session, test_budget):
+    amounts = [8000.0, 7000.0, 6000.0, 5000.0, 4000.0, 3000.0, 2000.0, 1000.0]
+    for index, amount in enumerate(amounts):
+        await _add_category(db_session, test_budget, f"Категория {index + 1}", [amount])
 
-    text, _, _ = await build_category_report(99999, test_budget)
+    text, total_count, collapsed = await build_category_report_plain(99999, test_budget)
 
-    assert "2 чека" in text
+    assert total_count == 8
+    assert collapsed is True
+    assert "<pre>" in text
+    assert "Ещё 3 категории — 6 000 ₽" in text
 
 
 @pytest.mark.asyncio
@@ -168,20 +202,24 @@ async def test_calculation_details_closed_uses_base_daily_limit(db_session):
 
 
 @pytest.mark.asyncio
-async def test_categories_handler_sends_message_with_expand_and_hide(db_session, test_budget):
+async def test_categories_handler_sends_rich_table_and_restores_card(db_session, test_budget):
     for index in range(7):
         await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
     callback = _callback(f"mreport:cats:{test_budget.id}")
 
-    await monthly_categories(callback, _state())
+    with _patch_rich_send() as mock_send:
+        await monthly_categories(callback, _state())
 
     callback.answer.assert_awaited_once()
-    callback.bot.send_message.assert_awaited_once()
-    kwargs = callback.bot.send_message.await_args.kwargs
-    assert "Категории" in kwargs["text"]
-    buttons = kwargs["reply_markup"].inline_keyboard[0]
+    mock_send.assert_awaited_once()
+    kwargs = mock_send.await_args.args
+    assert "<table" in kwargs[2]
+    keyboard = kwargs[3]
+    buttons = keyboard.inline_keyboard[0]
     assert [button.text for button in buttons] == ["Все категории (7)", "Скрыть"]
-    assert buttons[0].callback_data == f"mreport:cats_all:{test_budget.id}"
+    assert get_child_msg(456, 100) == (999, "rich")
+    callback.bot.edit_message_reply_markup.assert_awaited_once()
+    assert callback.bot.edit_message_reply_markup.await_args.kwargs["message_id"] == 100
 
 
 @pytest.mark.asyncio
@@ -190,48 +228,111 @@ async def test_categories_handler_six_uses_only_hide(db_session, test_budget):
         await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
     callback = _callback(f"mreport:cats:{test_budget.id}")
 
-    await monthly_categories(callback, _state())
+    with _patch_rich_send() as mock_send:
+        await monthly_categories(callback, _state())
 
-    kwargs = callback.bot.send_message.await_args.kwargs
-    buttons = kwargs["reply_markup"].inline_keyboard[0]
-    assert [button.text for button in buttons] == ["Скрыть"]
+    keyboard = mock_send.await_args.args[3]
+    assert [button.text for button in keyboard.inline_keyboard[0]] == ["Скрыть"]
 
 
 @pytest.mark.asyncio
-async def test_categories_all_edits_message_and_leaves_hide(db_session, test_budget):
+async def test_repeat_categories_edits_the_same_child(db_session, test_budget):
     for index in range(7):
         await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
-    callback = _callback(f"mreport:cats_all:{test_budget.id}")
+    callback = _callback(f"mreport:cats:{test_budget.id}")
 
-    await monthly_categories_all(callback, _state())
+    with (
+        _patch_rich_send() as mock_send,
+        _patch_rich_edit(result={"message_id": 999}) as mock_edit,
+    ):
+        await monthly_categories(callback, _state())
+        await monthly_categories(callback, _state())
 
-    callback.answer.assert_awaited_once()
-    callback.message.edit_text.assert_awaited_once()
-    args = callback.message.edit_text.await_args.args
-    assert args[0].count("•") == 7
-    buttons = callback.message.edit_text.await_args.kwargs["reply_markup"].inline_keyboard[0]
-    assert [button.text for button in buttons] == ["Скрыть"]
-    callback.bot.send_message.assert_not_awaited()
+    mock_send.assert_awaited_once()
+    mock_edit.assert_awaited_once()
+    assert mock_edit.await_args.args[2] == 999
+    assert get_child_msg(456, 100) == (999, "rich")
+
+
+@pytest.mark.asyncio
+async def test_categories_all_edits_child_and_leaves_hide(db_session, test_budget):
+    for index in range(7):
+        await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
+    set_child_msg(456, 100, 999, "rich")
+    callback = _callback(f"mreport:cats_all:{test_budget.id}", message_id=999)
+
+    with (
+        _patch_rich_send() as mock_send,
+        _patch_rich_edit(result={"message_id": 999}) as mock_edit,
+    ):
+        await monthly_categories_all(callback, _state())
+
+    mock_send.assert_not_awaited()
+    mock_edit.assert_awaited_once()
+    assert "Категория 7" in mock_edit.await_args.args[3]
+    keyboard = mock_edit.await_args.args[4]
+    assert [button.text for button in keyboard.inline_keyboard[0]] == ["Скрыть"]
+    callback.bot.edit_message_reply_markup.assert_awaited_once()
+    assert callback.bot.edit_message_reply_markup.await_args.kwargs["message_id"] == 100
 
 
 @pytest.mark.asyncio
 async def test_categories_all_ignores_not_modified(db_session, test_budget):
-    callback = _callback(f"mreport:cats_all:{test_budget.id}")
-    callback.message.edit_text = AsyncMock(
-        side_effect=TelegramBadRequest(method=MagicMock(), message="message is not modified")
-    )
+    set_child_msg(456, 100, 999, "rich")
+    callback = _callback(f"mreport:cats_all:{test_budget.id}", message_id=999)
 
-    await monthly_categories_all(callback, _state())
+    with (
+        _patch_rich_send() as mock_send,
+        _patch_rich_edit(error="message is not modified"),
+    ):
+        await monthly_categories_all(callback, _state())
 
-    callback.answer.assert_awaited_once()
+    mock_send.assert_not_awaited()
     callback.bot.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_details_edits_open_category_child(db_session, test_budget):
+    await _add_category(db_session, test_budget, "Еда", [500.0])
+    set_child_msg(456, 100, 999, "rich")
+    callback = _callback(f"mreport:details:{test_budget.id}")
+
+    with (
+        _patch_rich_send() as mock_send,
+        _patch_rich_edit(result={"message_id": 999}) as mock_edit,
+    ):
+        await monthly_details(callback, _state())
+
+    mock_send.assert_not_awaited()
+    mock_edit.assert_awaited_once()
+    assert "Детали расчёта" in mock_edit.await_args.args[3]
+    keyboard = mock_edit.await_args.args[4]
+    assert [button.text for button in keyboard.inline_keyboard[0]] == ["Скрыть"]
+    assert get_child_msg(456, 100) == (999, "rich")
+
+
+@pytest.mark.asyncio
+async def test_details_sends_rich_when_no_child(db_session, test_budget):
+    await _add_category(db_session, test_budget, "Еда", [500.0])
+    callback = _callback(f"mreport:details:{test_budget.id}")
+
+    with _patch_rich_send() as mock_send:
+        await monthly_details(callback, _state())
+
+    mock_send.assert_awaited_once()
+    assert "Детали расчёта" in mock_send.await_args.args[2]
+    assert get_child_msg(456, 100) == (999, "rich")
 
 
 @pytest.mark.asyncio
 async def test_categories_reject_foreign_budget(db_session, test_budget):
     callback = _callback(f"mreport:cats:{test_budget.id}", telegram_id=11111)
 
-    await monthly_categories(callback, _state())
+    with patch(
+        "src.bot.handlers.monthly_summary.send_rich_message",
+        new=AsyncMock(return_value=None),
+    ):
+        await monthly_categories(callback, _state())
 
     callback.answer.assert_awaited_once()
     kwargs = callback.bot.send_message.await_args.kwargs
@@ -240,20 +341,7 @@ async def test_categories_reject_foreign_budget(db_session, test_budget):
 
 
 @pytest.mark.asyncio
-async def test_details_handler_sends_hide_keyboard(db_session, test_budget):
-    await _add_category(db_session, test_budget, "Еда", [500.0])
-    callback = _callback(f"mreport:details:{test_budget.id}")
-
-    await monthly_details(callback, _state())
-
-    callback.answer.assert_awaited_once()
-    kwargs = callback.bot.send_message.await_args.kwargs
-    assert "Детали расчёта" in kwargs["text"]
-    assert [button.text for button in kwargs["reply_markup"].inline_keyboard[0]] == ["Скрыть"]
-
-
-@pytest.mark.asyncio
-async def test_category_report_escapes_user_category_names(db_session, test_budget):
+async def test_category_table_escapes_user_category_names(db_session, test_budget):
     await _add_category(db_session, test_budget, "<b>Злой</b> & co", [100.0])
 
     text, _, _ = await build_category_report(99999, test_budget)
@@ -277,15 +365,20 @@ async def test_categories_ignore_invalid_callback_payload():
 async def test_details_reject_foreign_budget(db_session, test_budget):
     callback = _callback(f"mreport:details:{test_budget.id}", telegram_id=11111)
 
-    await monthly_details(callback, _state())
+    with patch(
+        "src.bot.handlers.monthly_summary.send_rich_message",
+        new=AsyncMock(return_value=None),
+    ):
+        await monthly_details(callback, _state())
 
     kwargs = callback.bot.send_message.await_args.kwargs
     assert "недоступен" in kwargs["text"]
 
 
 @pytest.mark.asyncio
-async def test_hide_deletes_message_and_swallows_bad_request():
-    callback = _callback("mreport:hide")
+async def test_hide_clears_child_and_swallows_bad_request(test_budget):
+    set_child_msg(456, 100, 999, "rich", test_budget.id)
+    callback = _callback("mreport:hide", message_id=999)
     callback.message.delete = AsyncMock(
         side_effect=TelegramBadRequest(method=MagicMock(), message="message to delete not found")
     )
@@ -295,21 +388,34 @@ async def test_hide_deletes_message_and_swallows_bad_request():
     callback.answer.assert_awaited_once()
     callback.message.delete.assert_awaited_once()
     callback.message.edit_reply_markup.assert_awaited_once_with(reply_markup=None)
+    callback.bot.edit_message_reply_markup.assert_awaited_once()
+    assert callback.bot.edit_message_reply_markup.await_args.kwargs["message_id"] == 100
+    assert get_child_msg(456, 100) is None
 
 
 @pytest.mark.asyncio
-async def test_hide_deletes_message_on_success():
-    callback = _callback("mreport:hide")
+async def test_hide_deletes_message_on_success(test_budget):
+    set_child_msg(456, 100, 999, "rich", test_budget.id)
+    callback = _callback("mreport:hide", message_id=999)
 
     await monthly_hide(callback)
 
     callback.answer.assert_awaited_once()
     callback.message.delete.assert_awaited_once()
     callback.message.edit_reply_markup.assert_not_awaited()
+    assert get_child_msg(456, 100) is None
 
 
-def test_monthly_card_keyboards_are_not_auto_cleaned():
-    monthly = InlineKeyboardMarkup(
+@pytest.mark.asyncio
+async def test_monthly_keyboard_is_auto_tracked():
+    from datetime import datetime
+
+    from aiogram.types import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+    from src.bot.middleware import AutoTrackOutgoingMiddleware, _last_keyboard
+
+    _last_keyboard.pop(456, None)
+    keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(text="По категориям", callback_data="mreport:cats:1"),
@@ -317,10 +423,54 @@ def test_monthly_card_keyboards_are_not_auto_cleaned():
             ]
         ]
     )
-    regular = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="Меню", callback_data="menu_back")]]
+    message = Message(
+        message_id=10,
+        date=datetime(2026, 11, 30, 12, 0, 0),
+        chat=Chat(id=456, type="private"),
+        reply_markup=keyboard,
     )
+    middleware = AutoTrackOutgoingMiddleware()
 
-    assert _is_monthly_action_keyboard(monthly) is True
-    assert _is_monthly_action_keyboard(regular) is False
-    assert _is_monthly_action_keyboard(None) is False
+    await middleware(AsyncMock(return_value=message), MagicMock(), MagicMock())
+
+    assert 10 in _last_keyboard[456]
+    _last_keyboard.pop(456, None)
+
+
+@pytest.mark.asyncio
+async def test_categories_after_expand_collapses_same_child(db_session, test_budget):
+    for index in range(7):
+        await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
+    set_child_msg(456, 100, 999, "rich")
+    callback = _callback(f"mreport:cats:{test_budget.id}")
+
+    with (
+        _patch_rich_send() as mock_send,
+        _patch_rich_edit(result={"message_id": 999}) as mock_edit,
+    ):
+        await monthly_categories(callback, _state())
+
+    mock_send.assert_not_awaited()
+    mock_edit.assert_awaited_once()
+    html = mock_edit.await_args.args[3]
+    assert "Ещё 2 категории — 200 ₽" in html
+    assert html.count("  <tr>") == 8
+    assert get_child_msg(456, 100) == (999, "rich")
+
+
+@pytest.mark.asyncio
+async def test_categories_all_falls_back_when_child_deleted(db_session, test_budget):
+    for index in range(7):
+        await _add_category(db_session, test_budget, f"Категория {index + 1}", [100.0])
+    set_child_msg(456, 100, 999, "rich")
+    callback = _callback(f"mreport:cats_all:{test_budget.id}", message_id=999)
+
+    with (
+        _patch_rich_send(message_id=1000) as mock_send,
+        _patch_rich_edit(error="message to edit not found"),
+    ):
+        await monthly_categories_all(callback, _state())
+
+    mock_send.assert_awaited_once()
+    assert get_child_msg(456, 100) == (1000, "rich")
+    callback.bot.edit_message_reply_markup.assert_awaited_once()

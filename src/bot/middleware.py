@@ -30,21 +30,6 @@ def _get_lock(chat_id: int) -> asyncio.Lock:
     return lock
 
 
-def _is_monthly_action_keyboard(reply_markup: Any) -> bool:
-    """Keep monthly card buttons alive in chat history.
-
-    Old report cards must still open their own period, so their keyboards
-    (and the follow-up Hide / Show all buttons) are not auto-cleaned.
-    """
-    inline = getattr(reply_markup, "inline_keyboard", None) or []
-    return any(
-        getattr(button, "callback_data", None) is not None
-        and button.callback_data.startswith("mreport:")
-        for row in inline
-        for button in row
-    )
-
-
 class KeyboardCleanupMiddleware(BaseMiddleware):
     """Cleans up previous inline keyboard on incoming user action.
 
@@ -106,7 +91,7 @@ class AutoTrackOutgoingMiddleware(BaseRequestMiddleware):
 
         if isinstance(msg, Message) and msg.reply_markup:
             inline_kb = getattr(msg.reply_markup, "inline_keyboard", None)
-            if inline_kb and not _is_monthly_action_keyboard(msg.reply_markup):
+            if inline_kb:
                 lock = _get_lock(msg.chat.id)
                 async with lock:
                     s = _last_keyboard.setdefault(msg.chat.id, set())

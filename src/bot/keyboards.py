@@ -318,21 +318,48 @@ def get_monthly_nav_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def get_monthly_card_actions_keyboard(budget_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=phrases.BTN_MONTHLY_BY_CATEGORY,
-                    callback_data=f"mreport:cats:{budget_id}",
-                ),
-                InlineKeyboardButton(
-                    text=phrases.BTN_MONTHLY_DETAILS,
-                    callback_data=f"mreport:details:{budget_id}",
-                ),
-            ]
+def get_monthly_card_actions_keyboard(
+    budget_id: int,
+    has_prev: bool = False,
+    has_next: bool = False,
+    prev_label: str = "",
+    next_label: str = "",
+    show_refresh: bool = False,
+) -> InlineKeyboardMarkup:
+    buttons: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text=phrases.BTN_MONTHLY_BY_CATEGORY,
+                callback_data=f"mreport:cats:{budget_id}",
+            ),
+            InlineKeyboardButton(
+                text=phrases.BTN_MONTHLY_DETAILS,
+                callback_data=f"mreport:details:{budget_id}",
+            ),
         ]
-    )
+    ]
+    nav: list[InlineKeyboardButton] = []
+    if has_prev:
+        nav.append(
+            InlineKeyboardButton(
+                text=phrases.BTN_REPORT_PREV.format(month=prev_label),
+                callback_data="monthly_prev",
+            )
+        )
+    if has_next:
+        nav.append(
+            InlineKeyboardButton(
+                text=phrases.BTN_REPORT_NEXT.format(month=next_label),
+                callback_data="monthly_next",
+            )
+        )
+    if nav:
+        buttons.append(nav)
+    if show_refresh:
+        buttons.append(
+            [InlineKeyboardButton(text=phrases.BTN_REPORT_REFRESH, callback_data="monthly_refresh")]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 def get_hide_keyboard() -> InlineKeyboardMarkup:

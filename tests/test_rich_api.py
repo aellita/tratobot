@@ -82,8 +82,8 @@ class TestRichMessage:
         bot = MagicMock()
         bot.token = "test_token"
 
-        with patch("src.bot.rich_api._post", new_callable=AsyncMock) as mock_post:
-            mock_post.return_value = {"message_id": 123}
+        with patch("src.bot.rich_api._post_result", new_callable=AsyncMock) as mock_post:
+            mock_post.return_value = ({"message_id": 123}, None)
 
             result = await edit_rich_message(bot, 123, 456, "<html>test</html>")
 

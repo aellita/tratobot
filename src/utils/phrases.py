@@ -639,10 +639,9 @@ BTN_MONTHLY_SHOW_ALL = "Все категории ({count})"
 BTN_HIDE = "Скрыть"
 
 MONTHLY_CATS_HEADER = "📂 Категории · {period}"
-MONTHLY_CATS_LINE = "• {name} — {amount} ₽ · {pct}% · {count} {checks}"
-MONTHLY_CATS_MORE = "Ещё {count} {categories} — {amount} ₽ · {pct}%"
+MONTHLY_CATS_MORE = "Ещё {count} {categories} — {amount} ₽"
 MONTHLY_CATS_TRUNCATED = "… и ещё {count} {categories}"
-MONTHLY_CATS_TOTAL = "Итого: {amount} ₽"
+MONTHLY_CATS_TOTAL_LABEL = "Итого"
 MONTHLY_CATS_EMPTY = "📭 За этот период трат нет."
 MONTHLY_REPORT_GONE = "🗂 Этот отчёт больше недоступен."
 
@@ -656,6 +655,7 @@ MONTHLY_CALC_DAILY = "📅 Дневной лимит: {amount} ₽/день"
 MONTHLY_CALC_DAILY_BASE = "📅 Дневной лимит (базовый): {amount} ₽/день"
 MONTHLY_CALC_PASSED = "🗓 Прошло: {passed} {days} из {total}"
 MONTHLY_CALC_LEFT = "⏳ Осталось: {left} {days}"
+MONTHLY_CAPTION_AVG = "📉 В день в среднем: {amount} ₽"
 
 ROLLOVER_OFFER = (
     "🎯 План на новый период (с {old_date}-го числа):\n"

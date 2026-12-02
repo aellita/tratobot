@@ -126,6 +126,18 @@ async def edit_rich_message(
     html: str,
     reply_markup: Any = None,
 ) -> dict | None:
+    result, _ = await edit_rich_message_ex(bot, chat_id, message_id, html, reply_markup)
+    return result
+
+
+async def edit_rich_message_ex(
+    bot: Any,
+    chat_id: int,
+    message_id: int,
+    html: str,
+    reply_markup: Any = None,
+) -> tuple[dict | None, str | None]:
+    """Edit a rich message and return the API error description on failure."""
     url = f"https://api.telegram.org/bot{bot.token}/editMessageText"
     payload: dict[str, Any] = {
         "chat_id": chat_id,
@@ -134,31 +146,15 @@ async def edit_rich_message(
     }
     if reply_markup is not None:
         payload["reply_markup"] = reply_markup.model_dump(exclude_none=True)
-    result = await _post(url, payload)
+    result, error = await _post_result(url, payload)
     if result is not None and _has_inline_keyboard(reply_markup):
         lock = _get_lock(chat_id)
-        old_mids: set[int] = set()
         async with lock:
             s = _last_keyboard.setdefault(chat_id, set())
-            old_mids = set(s)
             s.add(message_id)
             if len(s) > 5:
                 s.pop()
-            old_mids.discard(message_id)
-        for old_id in old_mids:
-            try:
-                await bot.edit_message_reply_markup(
-                    chat_id=chat_id, message_id=old_id, reply_markup=None
-                )
-            except Exception:
-                pass
-        async with lock:
-            # ensure old are removed after edit
-            s = _last_keyboard.get(chat_id)
-            if s is not None:
-                for oid in old_mids:
-                    s.discard(oid)
-    return result
+    return result, error
 
 
 async def send_rich_message(
@@ -179,26 +175,11 @@ async def send_rich_message(
         msg_id = result.get("message_id")
         if msg_id:
             lock = _get_lock(chat_id)
-            old_mids: set[int] = set()
             async with lock:
                 s = _last_keyboard.setdefault(chat_id, set())
-                old_mids = set(s)
                 s.add(msg_id)
                 if len(s) > 5:
                     s.pop()
-                old_mids.discard(msg_id)
-            for old_id in old_mids:
-                try:
-                    await bot.edit_message_reply_markup(
-                        chat_id=chat_id, message_id=old_id, reply_markup=None
-                    )
-                except Exception:
-                    pass
-            async with lock:
-                s = _last_keyboard.get(chat_id)
-                if s is not None:
-                    for oid in old_mids:
-                        s.discard(oid)
     return result
 
 
@@ -210,14 +191,19 @@ def _has_inline_keyboard(reply_markup: Any) -> bool:
 
 
 async def _post(url: str, payload: dict) -> dict | None:
+    result, _ = await _post_result(url, payload)
+    return result
+
+
+async def _post_result(url: str, payload: dict) -> tuple[dict | None, str | None]:
     try:
         session = await _get_http_session()
         async with session.post(url, json=payload) as resp:
             data = await resp.json()
             if not data.get("ok"):
                 logger.warning("Rich API error: %s", data)
-                return None
-            return data["result"]
+                return None, str(data.get("description") or "rich api error")
+            return data["result"], None
     except Exception as e:
         logger.error("Rich API request failed: %s", type(e).__name__, exc_info=True)
-        return None
+        return None, str(e)

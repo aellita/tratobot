@@ -232,3 +232,29 @@ async def test_send_monthly_chart_falls_back_to_png(db_session, test_budget):
 
     assert result == "png"
     mock_png.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_send_monthly_chart_forwards_caption_and_target_message(db_session, test_budget):
+    bot = MagicMock()
+    keyboard = MagicMock()
+    with (
+        patch.object(settings, "MONTHLY_WIDGET_ENABLED", False),
+        patch("src.bot.chart_delivery.send_or_update_photo", new_callable=AsyncMock) as mock_send,
+    ):
+        mock_send.return_value = 555
+        result = await send_monthly_chart(
+            bot,
+            99999,
+            456,
+            test_budget,
+            caption="caption",
+            reply_markup=keyboard,
+            message_id=555,
+        )
+
+    assert result == "png"
+    kwargs = mock_send.await_args.kwargs
+    assert kwargs["caption"] == "caption"
+    assert kwargs["reply_markup"] is keyboard
+    assert kwargs["message_id"] == 555

@@ -10,6 +10,7 @@ import json
 import logging
 
 from aiogram import Bot
+from aiogram.types import InlineKeyboardMarkup
 
 from ..core.config import settings
 from ..db.models.models import Budget
@@ -57,6 +58,9 @@ async def send_monthly_chart(
     chat_id: int,
     budget: Budget,
     force_new: bool = False,
+    caption: str | None = None,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    message_id: int | None = None,
 ) -> str:
     """Send or update the monthly chart.
 
@@ -95,7 +99,8 @@ async def send_monthly_chart(
         current_limit=current_limit,
     )
     png_bytes = await asyncio.to_thread(render_monthly_card_png, input_data)
-    reply_markup = get_monthly_card_actions_keyboard(budget.id) if budget.id is not None else None
+    if reply_markup is None and budget.id is not None:
+        reply_markup = get_monthly_card_actions_keyboard(budget.id)
     message_id = await send_or_update_photo(
         bot,
         telegram_id,
@@ -103,6 +108,8 @@ async def send_monthly_chart(
         png_bytes,
         force_new=force_new,
         reply_markup=reply_markup,
+        caption=caption,
+        message_id=message_id,
     )
     if message_id is None:
         logger.error("Monthly PNG delivery failed for %s", telegram_id)

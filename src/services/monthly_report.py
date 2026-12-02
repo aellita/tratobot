@@ -12,7 +12,7 @@ from ..db.models.models import (
     Wishlist,
 )
 from ..utils import phrases
-from ..utils.helpers import get_msk_now, period_total_days, safe
+from ..utils.helpers import get_msk_now, period_total_days
 
 # ─── Russian month helpers ───
 _RUS_MONTHS = [
@@ -326,6 +326,70 @@ def _esc(text: str) -> str:
     )
 
 
+def _totem_block(data: dict) -> str:
+    period_start = data["period_start"]
+    active = data["active"]
+    top_cat = data["top_cat_name"]
+    is_no_category_top = top_cat == phrases.MONTHLY_NO_CATEGORY
+
+    if active:
+        if is_no_category_top:
+            egg = phrases.MONTHLY_EGG_TOTEM_NO_CATEGORY.format(
+                period=_format_rus_month(period_start)
+            )
+        else:
+            egg = phrases.MONTHLY_EGG_TOTEM.format(
+                period=_format_rus_month(period_start),
+                top_cat=top_cat,
+                totem_name=data["totem_name"],
+            )
+        return _esc(egg)
+    if is_no_category_top:
+        return _esc(phrases.MONTHLY_TOTEM_NO_CATEGORY)
+    return f"{data['totem_emoji']} <b>{_esc(data['totem_name'])}</b> — {_esc(data['totem_phrase'])}"
+
+
+def _limit_caption(text: str, limit: int = 1024) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    if "\n" in cut:
+        cut = cut.rsplit("\n", 1)[0]
+    return cut.rstrip() + "…"
+
+
+def format_summary_caption(data: dict, label: str = "") -> str:
+    """Caption-safe monthly summary: header, totem and three key numbers."""
+    budget = data["budget"]
+    period_start = data["period_start"]
+    active = data["active"]
+
+    period_label = _format_rus_period(
+        period_start, data["period_end"], budget.period_start_day or 1
+    )
+    header_text = label or period_label
+    if active:
+        header_text += phrases.MONTHLY_IN_PROGRESS.format(period=_format_rus_month(period_start))
+
+    lines = [f"<b>{_esc(phrases.MONTHLY_HEADER.format(period_label=header_text))}</b>"]
+    if not data["breakdown"]:
+        lines.extend(["", _esc(phrases.MONTHLY_EMPTY)])
+    else:
+        lines.extend(["", _totem_block(data)])
+
+    total = _fmt_money(data["total_spent"])
+    income = float(data.get("income", budget.total_income))
+    lines.extend(
+        [
+            "",
+            f"💰 <b>{_esc(phrases.MONTHLY_TOTAL_SPENT.format(amount=total))}</b>",
+            _esc(phrases.MONTHLY_INCOME_LABEL.format(amount=_fmt_money(income))),
+            _esc(phrases.MONTHLY_CAPTION_AVG.format(amount=_fmt_money(data["avg_day"]))),
+        ]
+    )
+    return _limit_caption("\n".join(lines))
+
+
 def format_summary_text(data: dict, label: str = "") -> str:
     budget = data["budget"]
     period_start = data["period_start"]
@@ -345,30 +409,7 @@ def format_summary_text(data: dict, label: str = "") -> str:
         parts.append(f"<p>{_esc(phrases.MONTHLY_EMPTY)}</p>")
         parts.append("<hr>")
     else:
-        top_cat = data["top_cat_name"]
-        is_no_category_top = top_cat == phrases.MONTHLY_NO_CATEGORY
-
-        if active:
-            if is_no_category_top:
-                egg = phrases.MONTHLY_EGG_TOTEM_NO_CATEGORY.format(
-                    period=_format_rus_month(period_start)
-                )
-            else:
-                egg = phrases.MONTHLY_EGG_TOTEM.format(
-                    period=_format_rus_month(period_start),
-                    top_cat=top_cat,
-                    totem_name=data["totem_name"],
-                )
-            parts.append(f"<p>{_esc(egg)}</p>")
-        else:
-            if is_no_category_top:
-                totem_line = f"<p>{_esc(phrases.MONTHLY_TOTEM_NO_CATEGORY)}</p>"
-            else:
-                totem_line = (
-                    f"<p>{data['totem_emoji']} <b>{_esc(data['totem_name'])}</b>"
-                    f" — {_esc(data['totem_phrase'])}</p>"
-                )
-            parts.append(totem_line)
+        parts.append(f"<p>{_totem_block(data)}</p>")
 
     parts.append("<hr>")
 
@@ -464,82 +505,176 @@ def format_summary_text(data: dict, label: str = "") -> str:
     return "\n".join(parts)
 
 
-async def build_category_report(
+async def _load_category_report_data(
     telegram_id: int,
     budget: Budget,
     *,
-    expanded: bool = False,
-) -> tuple[str, int, bool]:
-    """Compact category report: top-5 by default, full list when expanded."""
+    expanded: bool,
+) -> dict:
     period_start, period_end = get_period_dates(budget)
     breakdown = await get_category_breakdown(telegram_id, period_start, period_end)
     total = sum(amount for _, _, amount in breakdown) if breakdown else 0.0
     header = phrases.MONTHLY_CATS_HEADER.format(
         period=_short_period_label(period_start, period_end)
     )
-    if not breakdown or total <= 0:
-        return f"<b>{header}</b>\n\n{phrases.MONTHLY_CATS_EMPTY}", 0, False
-
     total_count = len(breakdown)
     collapsed = total_count > 6 and not expanded
     visible = breakdown[:5] if collapsed else breakdown
+    return {
+        "breakdown": breakdown,
+        "total": total,
+        "header": header,
+        "total_count": total_count,
+        "collapsed": collapsed,
+        "visible": visible,
+    }
 
-    def render_line(name: str | None, count: int, amount: float) -> str:
-        pct = int(round(amount / total * 100)) if total > 0 else 0
-        checks = _plural_ru(count, ("чек", "чека", "чеков"))
-        return phrases.MONTHLY_CATS_LINE.format(
-            name=safe(name or phrases.DEFAULT_CATEGORY[1]),
-            amount=_fmt_money(amount),
-            pct=pct,
-            count=count,
-            checks=checks,
-        )
 
-    lines = [f"<b>{header}</b>", ""]
-    lines.extend(render_line(name, count, amount) for name, count, amount in visible)
+def _category_rest_text(rest_count: int, rest_sum: float) -> str:
+    return phrases.MONTHLY_CATS_MORE.format(
+        count=rest_count,
+        categories=_plural_ru(rest_count, ("категория", "категории", "категорий")),
+        amount=_fmt_money(rest_sum),
+    )
 
-    if collapsed:
-        rest = breakdown[5:]
-        rest_sum = sum(amount for _, _, amount in rest)
-        rest_pct = int(round(rest_sum / total * 100)) if total > 0 else 0
-        lines.extend(
+
+def _render_category_table(
+    data: dict,
+    rows: list[tuple[str | None, int, float]],
+    *,
+    rest_count: int = 0,
+    rest_sum: float = 0.0,
+    omitted: int = 0,
+) -> str:
+    header = data["header"]
+    total = data["total"]
+    parts = [
+        f"<h2>{_esc(header)}</h2>",
+        "<table bordered striped>",
+        f"  <caption>{_esc(phrases.MONTHLY_TABLE_CAPTION)}</caption>",
+        "  <tr>",
+        f'    <th align="left">{phrases.MONTHLY_TABLE_COL_CATEGORY}</th>',
+        f'    <th align="center">{phrases.MONTHLY_TABLE_COL_COUNT}</th>',
+        f'    <th align="right">{phrases.MONTHLY_TABLE_COL_AMOUNT}</th>',
+        "  </tr>",
+    ]
+    for name, count, amount in rows:
+        parts.extend(
             [
-                "",
-                phrases.MONTHLY_CATS_MORE.format(
-                    count=len(rest),
-                    categories=_plural_ru(len(rest), ("категория", "категории", "категорий")),
-                    amount=_fmt_money(rest_sum),
-                    pct=rest_pct,
-                ),
+                "  <tr>",
+                f"    <td>{_esc(name or phrases.DEFAULT_CATEGORY[1])}</td>",
+                f'    <td align="center">{count}</td>',
+                f'    <td align="right">{_fmt_money(amount)} ₽</td>',
+                "  </tr>",
             ]
         )
+    if rest_count > 0:
+        parts.append(
+            f'  <tr><td colspan="3">{_esc(_category_rest_text(rest_count, rest_sum))}</td></tr>'
+        )
+    if omitted > 0:
+        omitted_text = phrases.MONTHLY_CATS_TRUNCATED.format(
+            count=omitted,
+            categories=_plural_ru(omitted, ("категория", "категории", "категорий")),
+        )
+        parts.append(f'  <tr><td colspan="3">{_esc(omitted_text)}</td></tr>')
+    parts.append(
+        f'  <tr><td colspan="2"><b>{phrases.MONTHLY_CATS_TOTAL_LABEL}</b></td>'
+        f'<td align="right"><b>{_fmt_money(total)} ₽</b></td></tr>'
+    )
+    parts.append("</table>")
+    return "\n".join(parts)
 
-    lines.extend(["", phrases.MONTHLY_CATS_TOTAL.format(amount=_fmt_money(total))])
-    text = "\n".join(lines)
 
+async def build_category_report(
+    telegram_id: int,
+    budget: Budget,
+    *,
+    expanded: bool = False,
+) -> tuple[str, int, bool]:
+    """Rich category table: top-5 by default, full list when expanded."""
+    data = await _load_category_report_data(telegram_id, budget, expanded=expanded)
+    if not data["breakdown"] or data["total"] <= 0:
+        return (
+            f"<h2>{_esc(data['header'])}</h2><p>{_esc(phrases.MONTHLY_CATS_EMPTY)}</p>",
+            0,
+            False,
+        )
+
+    visible = data["visible"]
+    rest = data["breakdown"][5:] if data["collapsed"] else []
+    rest_sum = sum(amount for _, _, amount in rest)
+    text = _render_category_table(
+        data,
+        visible,
+        rest_count=len(rest),
+        rest_sum=rest_sum,
+    )
     if expanded and len(text) > 3900:
         for keep in range(len(visible), -1, -1):
-            candidate = [f"<b>{header}</b>", ""]
-            candidate.extend(
-                render_line(name, count, amount) for name, count, amount in visible[:keep]
+            candidate = _render_category_table(
+                data,
+                visible[:keep],
+                omitted=data["total_count"] - keep,
             )
-            omitted = total_count - keep
-            if omitted > 0:
-                candidate.extend(
-                    [
-                        "",
-                        phrases.MONTHLY_CATS_TRUNCATED.format(
-                            count=omitted,
-                            categories=_plural_ru(omitted, ("категория", "категории", "категорий")),
-                        ),
-                    ]
-                )
-            candidate.extend(["", phrases.MONTHLY_CATS_TOTAL.format(amount=_fmt_money(total))])
-            result = "\n".join(candidate)
-            if len(result) <= 3900:
-                return result, total_count, False
+            if len(candidate) <= 3900:
+                return candidate, data["total_count"], False
+    return text, data["total_count"], data["collapsed"]
 
-    return text, total_count, collapsed
+
+async def build_category_report_plain(
+    telegram_id: int,
+    budget: Budget,
+    *,
+    expanded: bool = False,
+) -> tuple[str, int, bool]:
+    """Plain-table fallback for when the Rich API is unavailable."""
+    data = await _load_category_report_data(telegram_id, budget, expanded=expanded)
+    if not data["breakdown"] or data["total"] <= 0:
+        return f"{data['header']}\n\n{phrases.MONTHLY_CATS_EMPTY}", 0, False
+
+    visible = data["visible"]
+    rest = data["breakdown"][5:] if data["collapsed"] else []
+    rest_sum = sum(amount for _, _, amount in rest)
+
+    def render_plain(rows: list[tuple[str | None, int, float]], omitted: int = 0) -> str:
+        lines = [
+            data["header"],
+            "",
+            "<pre>",
+            f"{'Категория':<26}{'Операций':>10}{'Сумма':>14}",
+            "-" * 50,
+        ]
+        for name, count, amount in rows:
+            clean = (name or phrases.DEFAULT_CATEGORY[1])[:26]
+            lines.append(f"{_esc(clean):<26}{count:>10}{_fmt_money(amount):>12} ₽")
+        if rest:
+            lines.append(_esc(_category_rest_text(len(rest), rest_sum)))
+        if omitted > 0:
+            lines.append(
+                _esc(
+                    phrases.MONTHLY_CATS_TRUNCATED.format(
+                        count=omitted,
+                        categories=_plural_ru(omitted, ("категория", "категории", "категорий")),
+                    )
+                )
+            )
+        lines.extend(
+            [
+                "-" * 50,
+                f"{phrases.MONTHLY_CATS_TOTAL_LABEL:<36}{_fmt_money(data['total']):>10} ₽",
+                "</pre>",
+            ]
+        )
+        return "\n".join(lines)
+
+    text = render_plain(visible)
+    if expanded and len(text) > 3900:
+        for keep in range(len(visible), -1, -1):
+            candidate = render_plain(visible[:keep], omitted=data["total_count"] - keep)
+            if len(candidate) <= 3900:
+                return candidate, data["total_count"], False
+    return text, data["total_count"], data["collapsed"]
 
 
 async def build_calculation_details_text(telegram_id: int, budget: Budget) -> str:

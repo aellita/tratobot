@@ -6,6 +6,7 @@ from src.services.monthly_report import (
     build_summary_data,
     compute_avg_day,
     compute_saved_state,
+    format_summary_caption,
     format_summary_text,
 )
 from src.utils import phrases
@@ -103,6 +104,48 @@ def _summary_data(total_spent: float = 80000.0) -> dict:
         "totem_emoji": "🍊",
         "period_label": "1 сен – 30 сен 2026",
     }
+
+
+class TestMonthlyCaption:
+    def test_caption_has_header_totem_and_three_numbers(self):
+        data = _summary_data(total_spent=80000.0)
+        data["breakdown"] = [("Еда", 8, 80000.0)]
+        data["top_cat_name"] = "Еда"
+        data["totem_name"] = "Винни-Пух"
+        data["totem_phrase"] = "Сладкое — твоя слабость."
+        data["totem_emoji"] = "🍯"
+        data["avg_day"] = 2667.0
+
+        text = format_summary_caption(data)
+
+        assert "Итог за" in text
+        assert "Винни-Пух" in text
+        assert "Всего потрачено: 80 000 ₽" in text
+        assert "Доход: 100 000 ₽" in text
+        assert "В день в среднем: 2 667 ₽" in text
+        assert "<table" not in text
+        assert "Топ расходов" not in text
+        assert "<details" not in text
+
+    def test_caption_empty_period(self):
+        data = _summary_data(total_spent=0.0)
+
+        text = format_summary_caption(data)
+
+        assert phrases.MONTHLY_EMPTY in text
+        assert "<table" not in text
+
+    def test_caption_is_capped_at_1024(self):
+        data = _summary_data(total_spent=80000.0)
+        data["breakdown"] = [("Еда", 8, 80000.0)]
+        data["top_cat_name"] = "Еда"
+        data["totem_name"] = "Винни-Пух"
+        data["totem_phrase"] = "Очень длинная фраза. " * 100
+
+        text = format_summary_caption(data)
+
+        assert len(text) <= 1024
+        assert text.endswith("…")
 
 
 class TestM4SavedState:
