@@ -13,6 +13,7 @@ from ..db.models.models import (
 )
 from ..utils import phrases
 from ..utils.helpers import get_msk_now, period_total_days
+from .categorization import get_category_display
 
 # ─── Russian month helpers ───
 _RUS_MONTHS = [
@@ -70,6 +71,11 @@ def _short_period_label(start: datetime, end: datetime) -> str:
 
 def _fmt_money(value: float) -> str:
     return f"{int(round(value)):,}".replace(",", " ")
+
+
+def _display_category_name(name: str | None) -> str:
+    emoji, display = get_category_display(name or "")
+    return f"{emoji} {display}".strip()
 
 
 def _plural_ru(n: int, forms: tuple[str, str, str]) -> str:
@@ -407,9 +413,9 @@ def format_summary_text(data: dict, label: str = "") -> str:
     # Empty period → MONTHLY_EMPTY, no totem
     if not data["breakdown"]:
         parts.append(f"<p>{_esc(phrases.MONTHLY_EMPTY)}</p>")
-        parts.append("<hr>")
     else:
-        parts.append(f"<p>{_totem_block(data)}</p>")
+        totem = _totem_block(data).replace("\n", "<br>")
+        parts.append(f"<p>{totem}</p>")
 
     parts.append("<hr>")
 
@@ -457,7 +463,7 @@ def format_summary_text(data: dict, label: str = "") -> str:
         parts.append(f'    <th align="right">{phrases.MONTHLY_TABLE_COL_AMOUNT}</th>')
         parts.append("  </tr>")
         for cat_name, count, amount in data["breakdown"]:
-            clean_name = _esc(cat_name or phrases.DEFAULT_CATEGORY[1])
+            clean_name = _esc(_display_category_name(cat_name))
             parts.append("  <tr>")
             parts.append(f"    <td>{clean_name}</td>")
             parts.append(f'    <td align="center">{count}</td>')
@@ -550,7 +556,7 @@ def _render_category_table(
         parts.extend(
             [
                 "  <tr>",
-                f"    <td>{_esc(name or phrases.DEFAULT_CATEGORY[1])}</td>",
+                f"    <td>{_esc(_display_category_name(name))}</td>",
                 f'    <td align="center">{count}</td>',
                 f'    <td align="right">{_fmt_money(amount)} ₽</td>',
                 "  </tr>",
@@ -617,7 +623,7 @@ async def build_category_report_plain(
             "-" * 50,
         ]
         for name, count, amount in rows:
-            clean = (name or phrases.DEFAULT_CATEGORY[1])[:26]
+            clean = _display_category_name(name)[:26]
             lines.append(f"{_esc(clean):<26}{count:>10}{_fmt_money(amount):>12} ₽")
         if omitted > 0:
             lines.append(

@@ -401,3 +401,25 @@ class TestBuildSummaryDataM4:
         assert data["added_income"] == 15000.0
         text = format_summary_text(data)
         assert phrases.MONTHLY_ADDED_INCOME.format(amount="15,000") in text
+
+
+class TestRichSummaryFormatting:
+    def test_empty_period_has_single_hr(self):
+        text = format_summary_text(_summary_data(total_spent=0.0))
+        assert text.count("<hr>") == 1
+
+    def test_active_totem_uses_br(self):
+        data = _summary_data(total_spent=80000.0)
+        data["active"] = True
+        data["breakdown"] = [("Еда", 8, 80000.0)]
+        data["top_cat_name"] = "Еда"
+        data["totem_name"] = "Винни-Пух"
+        data["totem_phrase"] = "Сладкое — твоя слабость."
+        text = format_summary_text(data)
+        assert "<br>" in text
+
+    def test_summary_table_uses_display_emoji(self):
+        data = _summary_data(total_spent=500.0)
+        data["breakdown"] = [("Спорт", 1, 500.0)]
+        text = format_summary_text(data)
+        assert "🏋️ Спорт" in text

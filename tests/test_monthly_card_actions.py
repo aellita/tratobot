@@ -545,3 +545,14 @@ async def test_cleanup_middleware_keeps_monthly_keyboards_during_report():
 
     bot.edit_message_reply_markup.assert_awaited_once()
     assert 456 not in _last_keyboard
+
+
+@pytest.mark.asyncio
+async def test_category_tables_add_default_emoji(db_session, test_budget):
+    await _add_category(db_session, test_budget, "Спорт", [500.0])
+
+    rich, _, _ = await build_category_report(99999, test_budget)
+    plain, _, _ = await build_category_report_plain(99999, test_budget)
+
+    assert "🏋️ Спорт" in rich
+    assert "🏋️ Спорт" in plain
