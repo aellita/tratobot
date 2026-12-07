@@ -7,7 +7,7 @@ from aiogram.types import CallbackQuery
 
 from ...db.models.models import Budget
 from ...services.monthly_report import (
-    build_calculation_details_text,
+    build_calculation_details_both,
     build_category_report,
     build_category_report_plain,
     build_summary_data,
@@ -439,19 +439,19 @@ async def monthly_details(callback: CallbackQuery, state: FSMContext):
             callback, phrases.MONTHLY_REPORT_GONE, phrases.MONTHLY_REPORT_GONE, get_hide_keyboard()
         )
         return
-    text = await build_calculation_details_text(tg_id, budget)
+    rich_text, plain_text = await build_calculation_details_both(tg_id, budget)
     keyboard = get_hide_keyboard()
     async with get_user_lock(tg_id):
         child = get_child_msg(chat_id, card_id)
         if child is not None:
             child_id, kind = child
-            if await _edit_child(callback, child_id, kind, text, text, keyboard):
+            if await _edit_child(callback, child_id, kind, rich_text, plain_text, keyboard):
                 set_child_msg(chat_id, card_id, child_id, kind, budget_id)
             else:
-                child_id, kind = await _send_child(callback, text, text, keyboard)
+                child_id, kind = await _send_child(callback, rich_text, plain_text, keyboard)
                 set_child_msg(chat_id, card_id, child_id, kind, budget_id)
         else:
-            child_id, kind = await _send_child(callback, text, text, keyboard)
+            child_id, kind = await _send_child(callback, rich_text, plain_text, keyboard)
             set_child_msg(chat_id, card_id, child_id, kind, budget_id)
 
 

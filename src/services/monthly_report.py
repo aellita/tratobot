@@ -530,28 +530,16 @@ async def _load_category_report_data(
     }
 
 
-def _category_rest_text(rest_count: int, rest_sum: float) -> str:
-    return phrases.MONTHLY_CATS_MORE.format(
-        count=rest_count,
-        categories=_plural_ru(rest_count, ("категория", "категории", "категорий")),
-        amount=_fmt_money(rest_sum),
-    )
-
-
 def _render_category_table(
     data: dict,
     rows: list[tuple[str | None, int, float]],
     *,
-    rest_count: int = 0,
-    rest_sum: float = 0.0,
     omitted: int = 0,
 ) -> str:
     header = data["header"]
-    total = data["total"]
     parts = [
         f"<h2>{_esc(header)}</h2>",
         "<table bordered striped>",
-        f"  <caption>{_esc(phrases.MONTHLY_TABLE_CAPTION)}</caption>",
         "  <tr>",
         f'    <th align="left">{phrases.MONTHLY_TABLE_COL_CATEGORY}</th>',
         f'    <th align="center">{phrases.MONTHLY_TABLE_COL_COUNT}</th>',
@@ -568,20 +556,12 @@ def _render_category_table(
                 "  </tr>",
             ]
         )
-    if rest_count > 0:
-        parts.append(
-            f'  <tr><td colspan="3">{_esc(_category_rest_text(rest_count, rest_sum))}</td></tr>'
-        )
     if omitted > 0:
         omitted_text = phrases.MONTHLY_CATS_TRUNCATED.format(
             count=omitted,
             categories=_plural_ru(omitted, ("категория", "категории", "категорий")),
         )
         parts.append(f'  <tr><td colspan="3">{_esc(omitted_text)}</td></tr>')
-    parts.append(
-        f'  <tr><td colspan="2"><b>{phrases.MONTHLY_CATS_TOTAL_LABEL}</b></td>'
-        f'<td align="right"><b>{_fmt_money(total)} ₽</b></td></tr>'
-    )
     parts.append("</table>")
     return "\n".join(parts)
 
@@ -602,14 +582,7 @@ async def build_category_report(
         )
 
     visible = data["visible"]
-    rest = data["breakdown"][5:] if data["collapsed"] else []
-    rest_sum = sum(amount for _, _, amount in rest)
-    text = _render_category_table(
-        data,
-        visible,
-        rest_count=len(rest),
-        rest_sum=rest_sum,
-    )
+    text = _render_category_table(data, visible)
     if expanded and len(text) > 3900:
         for keep in range(len(visible), -1, -1):
             candidate = _render_category_table(
@@ -634,8 +607,6 @@ async def build_category_report_plain(
         return f"{data['header']}\n\n{phrases.MONTHLY_CATS_EMPTY}", 0, False
 
     visible = data["visible"]
-    rest = data["breakdown"][5:] if data["collapsed"] else []
-    rest_sum = sum(amount for _, _, amount in rest)
 
     def render_plain(rows: list[tuple[str | None, int, float]], omitted: int = 0) -> str:
         lines = [
@@ -648,8 +619,6 @@ async def build_category_report_plain(
         for name, count, amount in rows:
             clean = (name or phrases.DEFAULT_CATEGORY[1])[:26]
             lines.append(f"{_esc(clean):<26}{count:>10}{_fmt_money(amount):>12} ₽")
-        if rest:
-            lines.append(_esc(_category_rest_text(len(rest), rest_sum)))
         if omitted > 0:
             lines.append(
                 _esc(
@@ -659,13 +628,7 @@ async def build_category_report_plain(
                     )
                 )
             )
-        lines.extend(
-            [
-                "-" * 50,
-                f"{phrases.MONTHLY_CATS_TOTAL_LABEL:<36}{_fmt_money(data['total']):>10} ₽",
-                "</pre>",
-            ]
-        )
+        lines.append("</pre>")
         return "\n".join(lines)
 
     text = render_plain(visible)
@@ -677,8 +640,7 @@ async def build_category_report_plain(
     return text, data["total_count"], data["collapsed"]
 
 
-async def build_calculation_details_text(telegram_id: int, budget: Budget) -> str:
-    """Transparent period math using the canonical remaining-money helpers."""
+async def _load_calculation_details(telegram_id: int, budget: Budget) -> dict:
     from .budget_service import (
         get_base_daily_limit,
         get_daily_pred,
@@ -705,34 +667,62 @@ async def build_calculation_details_text(telegram_id: int, budget: Budget) -> st
         base_limit = await get_base_daily_limit(budget)
         daily_line = phrases.MONTHLY_CALC_DAILY_BASE.format(amount=_fmt_money(base_limit))
 
-    period_label = _short_period_label(period_start, period_end)
-    lines = [
-        f"<b>{phrases.MONTHLY_CALC_HEADER.format(period=period_label)}</b>",
-        "",
-        phrases.MONTHLY_CALC_INCOME.format(amount=_fmt_money(float(budget.total_income))),
-    ]
-    mandatory = float(budget.mandatory_payments or 0)
-    if mandatory > 0:
-        lines.append(phrases.MONTHLY_CALC_MANDATORY.format(amount=_fmt_money(mandatory)))
-    lines.append(phrases.MONTHLY_CALC_SPENT.format(amount=_fmt_money(spent)))
-    if raw_remaining < 0:
-        lines.append(phrases.MONTHLY_CALC_OVERRUN.format(amount=_fmt_money(abs(raw_remaining))))
+    return {
+        "period_label": _short_period_label(period_start, period_end),
+        "income": _fmt_money(float(budget.total_income)),
+        "mandatory": float(budget.mandatory_payments or 0),
+        "spent": _fmt_money(spent),
+        "remaining": _fmt_money(remaining),
+        "overrun": _fmt_money(abs(raw_remaining)) if raw_remaining < 0 else None,
+        "daily_line": daily_line,
+        "passed": passed,
+        "total_days": total_days,
+        "days_left": days_left,
+    }
+
+
+def _render_calculation_details(data: dict, *, rich: bool) -> str:
+    header = phrases.MONTHLY_CALC_HEADER.format(period=data["period_label"])
+    lines = [phrases.MONTHLY_CALC_INCOME.format(amount=data["income"])]
+    if data["mandatory"] > 0:
+        lines.append(phrases.MONTHLY_CALC_MANDATORY.format(amount=_fmt_money(data["mandatory"])))
+    lines.append(phrases.MONTHLY_CALC_SPENT.format(amount=data["spent"]))
+    if data["overrun"] is not None:
+        lines.append(phrases.MONTHLY_CALC_OVERRUN.format(amount=data["overrun"]))
     lines.extend(
         [
-            phrases.MONTHLY_CALC_REMAINING.format(amount=_fmt_money(remaining)),
-            daily_line,
-            phrases.MONTHLY_CALC_PASSED.format(
-                passed=passed,
-                days=_plural_ru(passed, ("день", "дня", "дней")),
-                total=total_days,
-            ),
-            phrases.MONTHLY_CALC_LEFT.format(
-                left=days_left,
-                days=_plural_ru(days_left, ("день", "дня", "дней")),
+            phrases.MONTHLY_CALC_REMAINING.format(amount=data["remaining"]),
+            data["daily_line"],
+            phrases.MONTHLY_CALC_DAYS.format(
+                passed=data["passed"],
+                total=data["total_days"],
+                left=data["days_left"],
             ),
         ]
     )
-    return "\n".join(lines)
+    if rich:
+        return f"<p><b>{header}</b></p>\n<p>" + "<br>\n".join(lines) + "</p>"
+    return f"<b>{header}</b>\n\n" + "\n".join(lines)
+
+
+async def build_calculation_details_text(telegram_id: int, budget: Budget) -> str:
+    """Plain-text details for fallback messages and tests."""
+    data = await _load_calculation_details(telegram_id, budget)
+    return _render_calculation_details(data, rich=False)
+
+
+async def build_calculation_details_rich(telegram_id: int, budget: Budget) -> str:
+    """Rich-message details with explicit line breaks for Telegram."""
+    data = await _load_calculation_details(telegram_id, budget)
+    return _render_calculation_details(data, rich=True)
+
+
+async def build_calculation_details_both(telegram_id: int, budget: Budget) -> tuple[str, str]:
+    data = await _load_calculation_details(telegram_id, budget)
+    return (
+        _render_calculation_details(data, rich=True),
+        _render_calculation_details(data, rich=False),
+    )
 
 
 async def build_summary_data(telegram_id: int, budget: Budget) -> dict:

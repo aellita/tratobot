@@ -14,6 +14,7 @@ from src.bot.handlers.monthly_summary import (
 from src.bot.widget_cache import clear_all, get_child_msg, set_child_msg
 from src.db.models.models import Budget, Category, Expense
 from src.services.monthly_report import (
+    build_calculation_details_rich,
     build_calculation_details_text,
     build_category_report,
     build_category_report_plain,
@@ -101,7 +102,7 @@ async def test_category_table_shows_all_when_six_or_less(db_session, test_budget
     assert "Сумма" in text
     assert "Категория 6" in text
     assert "Ещё" not in text
-    assert "Итого" in text
+    assert "Итого" not in text
 
 
 @pytest.mark.asyncio
@@ -116,8 +117,9 @@ async def test_category_table_uses_top_five_and_rest_line(db_session, test_budge
     assert collapsed is True
     assert "Категория 5" in text
     assert "Категория 6" not in text
-    assert "Ещё 3 категории — 6 000 ₽" in text
-    assert "· 17%" not in text
+    assert "Ещё" not in text
+    assert "Итого" not in text
+    assert text.count("  <tr>") == 6
 
 
 @pytest.mark.asyncio
@@ -132,6 +134,7 @@ async def test_category_table_expanded_shows_full_list(db_session, test_budget):
     assert "Категория 6" in text
     assert "Категория 8" in text
     assert "Ещё" not in text
+    assert "Итого" not in text
 
 
 @pytest.mark.asyncio
@@ -154,7 +157,9 @@ async def test_category_plain_fallback_is_table_like(db_session, test_budget):
     assert total_count == 8
     assert collapsed is True
     assert "<pre>" in text
-    assert "Ещё 3 категории — 6 000 ₽" in text
+    assert "Ещё" not in text
+    assert "Итого" not in text
+    assert "Категория 6" not in text
 
 
 @pytest.mark.asyncio
@@ -163,13 +168,23 @@ async def test_calculation_details_active_uses_canon(db_session, test_budget):
 
     text = await build_calculation_details_text(99999, test_budget)
 
-    assert "💵 Доход: 100 000 ₽" in text
-    assert "📌 Обязательные: 30 000 ₽" in text
-    assert "💸 Потрачено: 500 ₽" in text
-    assert "💰 Остаток бюджета: 69 500 ₽" in text
-    assert "📅 Дневной лимит:" in text
-    assert "🗓 Прошло:" in text
-    assert "⏳ Осталось:" in text
+    assert "💵 <b>Доход:</b> 100 000 ₽" in text
+    assert "📌 <b>Обязательные:</b> 30 000 ₽" in text
+    assert "💸 <b>Потрачено:</b> 500 ₽" in text
+    assert "💰 <b>Остаток:</b> 69 500 ₽" in text
+    assert "📅 <b>Дневной лимит:</b>" in text
+    assert "🗓" in text and "из" in text and "осталось" in text
+
+
+@pytest.mark.asyncio
+async def test_calculation_details_rich_uses_breaks(db_session, test_budget):
+    await _add_category(db_session, test_budget, "Еда", [500.0])
+
+    text = await build_calculation_details_rich(99999, test_budget)
+
+    assert "<p>" in text
+    assert "<br>" in text
+    assert "Остаток:" in text
 
 
 @pytest.mark.asyncio
@@ -194,10 +209,9 @@ async def test_calculation_details_closed_uses_base_daily_limit(db_session):
 
     text = await build_calculation_details_text(99999, old_budget)
 
-    assert "💰 Остаток бюджета: 3 000 ₽" in text
-    assert "📅 Дневной лимит (базовый): 5 000 ₽/день" in text
-    assert "🗓 Прошло: 31 день из 31" in text
-    assert "⏳ Осталось: 0 дней" in text
+    assert "💰 <b>Остаток:</b> 3 000 ₽" in text
+    assert "📅 <b>Дневной лимит (базовый):</b> 5 000 ₽/день" in text
+    assert "🗓 31 из 31 · осталось 0" in text
 
 
 @pytest.mark.asyncio
@@ -450,8 +464,9 @@ async def test_categories_after_expand_collapses_same_child(db_session, test_bud
     mock_send.assert_not_awaited()
     mock_edit.assert_awaited_once()
     html = mock_edit.await_args.args[3]
-    assert "Ещё 2 категории — 200 ₽" in html
-    assert html.count("  <tr>") == 8
+    assert "Ещё" not in html
+    assert "Итого" not in html
+    assert html.count("  <tr>") == 6
     assert get_child_msg(456, 100) == (999, "rich")
 
 
