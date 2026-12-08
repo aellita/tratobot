@@ -116,6 +116,15 @@ def _build_teaser(expense_lines: list[str], date_str: str) -> str:
     return f"{INITIAL_TEXT}\n\n{blockquote}"
 
 
+def _teaser_state_action(current_state: str | None) -> str:
+    """Skip only an already-open evening session; never clear a pending flow."""
+    if current_state == EveningState.filling.state:
+        return "skip"
+    if current_state is not None:
+        return "teaser"
+    return "open"
+
+
 async def send_evening_teaser(bot: Bot, storage: BaseStorage):
     logger.info("Запуск вечернего тизера в 22:00...")
 
@@ -142,9 +151,13 @@ async def send_evening_teaser(bot: Bot, storage: BaseStorage):
             storage_key = StorageKey(bot_id=bot.id, chat_id=tg_id, user_id=tg_id)
             state = FSMContext(storage=storage, key=storage_key)
             current_state = await state.get_state()
-            if current_state is not None:
-                logger.info(f"Пользователь {tg_id} занят в {current_state}, тизер пропущен")
+            action = _teaser_state_action(current_state)
+            if action == "skip":
+                logger.info(f"Пользователь {tg_id} уже в вечерней сессии, тизер пропущен")
                 continue
+            if action == "clear":
+                logger.info(f"Сбрасываю зависшее состояние {current_state} перед вечерним тизером")
+                await state.clear()
 
             today = get_msk_now()
             date_str = f"{today.day} {_MONTH_NAMES_RU[today.month]}"
@@ -156,10 +169,12 @@ async def send_evening_teaser(bot: Bot, storage: BaseStorage):
                 teaser_text = INITIAL_TEXT
 
             msg = await bot.send_message(tg_id, teaser_text, reply_markup=EVENING_KB)
-            await state.set_state(EveningState.filling)
-            await state.update_data(container_id=msg.message_id, session_expenses=[])
-
-            logger.info(f"Вечерняя сессия открыта {tg_id}")
+            if action == "open":
+                await state.set_state(EveningState.filling)
+                await state.update_data(container_id=msg.message_id, session_expenses=[])
+                logger.info(f"Вечерняя сессия открыта {tg_id}")
+            else:
+                logger.info(f"Тизер отправлен без вечерней сессии {tg_id}")
             await asyncio.sleep(0.05)
         except Exception as e:
             logger.error(f"Не удалось открыть вечернюю сессию для {tg_id}: {e}")

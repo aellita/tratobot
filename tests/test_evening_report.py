@@ -25,3 +25,12 @@ class TestEveningZeroLimit:
         text = get_evening_message(limit=0, spent=1000, available_cash=0, days_left=5)
         assert isinstance(text, str)
         assert text
+
+
+def test_teaser_state_action_skips_only_evening_session():
+    from src.services.evening_report import EveningState, _teaser_state_action
+
+    assert _teaser_state_action(None) == "open"
+    assert _teaser_state_action(EveningState.filling.state) == "skip"
+    assert _teaser_state_action("EditBudget:waiting_for_recalc_balance") == "teaser"
+    assert _teaser_state_action("AddExpense:waiting_for_amount") == "teaser"
