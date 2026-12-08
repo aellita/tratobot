@@ -182,6 +182,14 @@ async def send_evening_teaser(bot: Bot, storage: BaseStorage):
     logger.info("Рассылка вечерних сессий завершена.")
 
 
+def _auto_close_state_action(current_state: str | None) -> str:
+    if current_state is None:
+        return "skip"
+    if current_state == EveningState.filling.state:
+        return "evening"
+    return "preserve"
+
+
 async def send_auto_close_reports(bot: Bot, storage: BaseStorage):
     logger.info("Запуск авто-закрытия дня в 23:30...")
 
@@ -194,11 +202,12 @@ async def send_auto_close_reports(bot: Bot, storage: BaseStorage):
             storage_key = StorageKey(bot_id=bot.id, chat_id=tg_id, user_id=tg_id)
             state = FSMContext(storage=storage, key=storage_key)
             current_state = await state.get_state()
+            action = _auto_close_state_action(current_state)
 
-            if current_state is None:
+            if action == "skip":
                 continue
 
-            is_evening_state = current_state == EveningState.filling.state
+            is_evening_state = action == "evening"
 
             if is_evening_state:
                 data = await state.get_data()
@@ -211,10 +220,9 @@ async def send_auto_close_reports(bot: Bot, storage: BaseStorage):
                     except Exception:
                         pass
             else:
-                await state.clear()
-                await bot.send_message(
-                    tg_id,
-                    phrases.EVENING_TIMEOUT,
+                logger.info(
+                    f"Авто-закрытие: состояние {current_state} сохранено, "
+                    "отчёт отправлен без вечерней сессии"
                 )
 
             total = await get_today_expenses_sum(tg_id)
@@ -385,8 +393,9 @@ async def send_auto_close_reports(bot: Bot, storage: BaseStorage):
                 reply_markup=kb,
             )
 
-            await state.clear()
-            logger.info(f"Авто-закрытие вечерней сессии {tg_id}")
+            if is_evening_state:
+                await state.clear()
+                logger.info(f"Авто-закрытие вечерней сессии {tg_id}")
             await asyncio.sleep(0.05)
         except Exception as e:
             logger.error(f"Ошибка авто-закрытия для {tg_id}: {e}")

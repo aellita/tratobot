@@ -34,3 +34,11 @@ def test_teaser_state_action_skips_only_evening_session():
     assert _teaser_state_action(EveningState.filling.state) == "skip"
     assert _teaser_state_action("EditBudget:waiting_for_recalc_balance") == "teaser"
     assert _teaser_state_action("AddExpense:waiting_for_amount") == "teaser"
+
+
+def test_auto_close_state_action_preserves_pending_flows():
+    from src.services.evening_report import EveningState, _auto_close_state_action
+
+    assert _auto_close_state_action(None) == "skip"
+    assert _auto_close_state_action(EveningState.filling.state) == "evening"
+    assert _auto_close_state_action("EditBudget:waiting_for_recalc_balance") == "preserve"
