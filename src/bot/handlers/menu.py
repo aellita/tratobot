@@ -55,10 +55,13 @@ from ...services.status_zones import (
     ZONE_BLUE,
     ZONE_FINISH,
     ZONE_GREEN,
+    ZONE_RED,
     ZONE_YELLOW,
+    ZONE_ZERO,
     forecast_amount,
     is_end_of_period,
     limit_trend,
+    plan_zone,
     status_zone,
     tomorrow_plan,
 )
@@ -548,8 +551,20 @@ async def _build_status(telegram_id: int) -> tuple[str, InlineKeyboardMarkup]:
         ZONE_GREEN: phrases.STATUS_ZONE_NORM,
         ZONE_BLUE: phrases.STATUS_ZONE_SLIGHTLY_LOW,
         ZONE_YELLOW: phrases.STATUS_ZONE_LOW,
+        ZONE_RED: phrases.STATUS_ZONE_LOW,
+        ZONE_ZERO: phrases.STATUS_ZONE_ZERO,
+    }
+    zone_emojis = {
+        ZONE_ATAS: "🔴",
+        ZONE_FINISH: "🟢",
+        ZONE_GREEN: "🟢",
+        ZONE_BLUE: "🔵",
+        ZONE_YELLOW: "🟡",
+        ZONE_RED: "🟡",
+        ZONE_ZERO: "🔴",
     }
     zone_label = zone_labels.get(zone, phrases.STATUS_ZONE_ZERO)
+    zone_emoji = zone_emojis.get(zone, "🔴")
 
     if free_today > 0:
         today_line = phrases.STATUS_REMAINING_FREE.format(amount=f"{int(free_today):,}")
@@ -580,7 +595,7 @@ async def _build_status(telegram_id: int) -> tuple[str, InlineKeyboardMarkup]:
             reserve_parts
         )
 
-    # fetch recovery early for UI priority (Zone footer hidden when offer/active)
+    # fetch recovery early: active/offer replaces the regular footer
     _recovery_active = None
     _recovery_offer = False
     if settings.RECOVERY_ENABLED and budget:
@@ -624,6 +639,12 @@ async def _build_status(telegram_id: int) -> tuple[str, InlineKeyboardMarkup]:
         except Exception:
             pass
 
+    if _recovery_active is not None:
+        overrun_today = max(int(spent_today) - int(_recovery_active.target), 0)
+        spent_line = phrases.STATUS_SPENT.format(amount=f"{int(spent_today):,}")
+        if overrun_today > 0:
+            spent_line += " ⚠️"
+
     # Footer needed before the period line: the number lives either in the
     # footer or in «Период», never in both.
     if _recovery_active is not None or _recovery_offer:
@@ -661,6 +682,9 @@ async def _build_status(telegram_id: int) -> tuple[str, InlineKeyboardMarkup]:
             today_line = phrases.STATUS_REMAINING_FREE.format(amount=f"{_rem_target:,}")
         else:
             today_line = phrases.STATUS_REMAINING_ZERO
+        zone = plan_zone(float(_recovery_active.target), float(_recovery_active.baseline))
+        zone_label = zone_labels.get(zone, phrases.STATUS_ZONE_ZERO)
+        zone_emoji = zone_emojis.get(zone, "🔴")
         _cur_day_tmp = (get_user_now().date() - _recovery_active.started_at.date()).days + 1
         _cur_day_tmp = max(_cur_day_tmp, 1)
         _recovery_header = (
@@ -672,7 +696,7 @@ async def _build_status(telegram_id: int) -> tuple[str, InlineKeyboardMarkup]:
             f"\n\nПосле восстановления — обычный лимит {int(_recovery_active.baseline)} ₽/день."
         )
         text = (
-            f"<b>{phrases.STATUS_BALANCE_TITLE}</b> · {zone_label}\n\n"
+            f"<b>{phrases.STATUS_BALANCE_TITLE}</b> · {zone_emoji} {zone_label}\n\n"
             f"<b>{phrases.STATUS_TODAY_TITLE}</b>\n"
             f"{_recovery_header}\n"
             f"{today_line} · {spent_line}{expenses_block}"
@@ -683,7 +707,7 @@ async def _build_status(telegram_id: int) -> tuple[str, InlineKeyboardMarkup]:
         )
     else:
         text = (
-            f"<b>{phrases.STATUS_BALANCE_TITLE}</b> · {zone_label}\n\n"
+            f"<b>{phrases.STATUS_BALANCE_TITLE}</b> · {zone_emoji} {zone_label}\n\n"
             f"<b>{phrases.STATUS_TODAY_TITLE}</b>\n"
             f"{today_line} · {spent_line}{expenses_block}\n\n"
             f"<b>{phrases.STATUS_PERIOD_TITLE.format(end=period_end_str, days=days_left)}</b>\n"

@@ -6,6 +6,7 @@ ZONE_GREEN = "green"
 ZONE_BLUE = "blue"
 ZONE_YELLOW = "yellow"
 ZONE_RED = "red"
+ZONE_ZERO = "zero"
 ZONE_FINISH = "finish"
 ZONE_ATAS = "atas"
 
@@ -63,11 +64,14 @@ def status_zone(
 ) -> str:
     """Зона в шапке статуса.
 
-    Перерасход и нулевой свободный лимит зону не меняют — они влияют
-    только на строку дня и футер. В финале периода остаются «Финиш»/«Атас».
+    Перерасход и остаток на сегодня зону не меняют — они влияют
+    только на строку дня и футер. В финале периода остаются «Финиш»/«Атас»,
+    а при нулевом дневном лимите — «На нуле».
     """
     if is_end_of_period(days_left):
         return ZONE_ATAS if money_for_life <= 0 else ZONE_FINISH
+    if plan_today <= 0:
+        return ZONE_ZERO
     return plan_zone(plan_today, base_daily_limit)
 
 

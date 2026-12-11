@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 from sqlalchemy import select
 
 from src.bot.handlers.menu import _handle_recovery_budget_change
-from src.db.models.models import Budget, RecoveryState, User
+from src.db.models.models import Budget, Expense, RecoveryState, User
 from src.services.recovery_service import (
     get_active_recovery,
     is_early_completion,
@@ -99,6 +99,37 @@ async def _seed(
     )
     await db_session.commit()
     return budget
+
+
+async def test_recovery_zone_uses_target_not_zero_plan(db_session, monkeypatch):
+    _freeze(monkeypatch, datetime(2026, 9, 14))
+    await _seed(db_session, started_at=datetime(2026, 9, 10), total_days=5)
+    db_session.add(
+        Expense(
+            telegram_id=1001,
+            amount=200000.0,
+            description="период",
+            date=datetime(2026, 9, 5),
+        )
+    )
+    db_session.add(
+        Expense(
+            telegram_id=1001,
+            amount=500.0,
+            description="сегодня",
+            date=datetime(2026, 9, 14),
+        )
+    )
+    await db_session.commit()
+
+    from src.bot.handlers.menu import _build_status
+
+    text, _ = await _build_status(1001)
+    assert f"🔵 {phrases.STATUS_ZONE_SLIGHTLY_LOW}" in text
+    assert phrases.STATUS_ZONE_ZERO not in text
+    assert phrases.STATUS_REMAINING_FREE.format(amount="6,500") in text
+    assert "⚠️" not in text
+    assert phrases.STATUS_FOOTER_RED_NO_NUM_2 not in text
 
 
 class TestIncomeDuringRecovery:

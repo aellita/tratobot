@@ -17,6 +17,7 @@ from src.services.status_zones import (
     ZONE_GREEN,
     ZONE_RED,
     ZONE_YELLOW,
+    ZONE_ZERO,
     forecast_amount,
     limit_pressure_pct,
     limit_trend,
@@ -65,11 +66,17 @@ class TestPlanZone:
 
 
 class TestStatusZone:
-    def test_overrun_and_zero_free_do_not_change_zone(self):
+    def test_zone_from_plan_only(self):
         # free/overrun сюда даже не передаются — зона только от плана
         assert (
             status_zone(plan_today=950, base_daily_limit=1000, money_for_life=100, days_left=10)
             == ZONE_GREEN
+        )
+
+    def test_zero_plan_is_zero_zone(self):
+        assert (
+            status_zone(plan_today=0, base_daily_limit=1000, money_for_life=0, days_left=10)
+            == ZONE_ZERO
         )
 
     def test_end_of_period_is_finish_when_money_left(self):
@@ -506,3 +513,58 @@ class TestStatusRendering:
         footer = text.rsplit("\n\n", 1)[-1]
         if "₽" in footer:
             assert phrases.STATUS_TOMORROW_LIMIT.format(amount="") not in text
+
+    async def test_green_zone_has_emoji(self, db_session, monkeypatch):
+        _freeze(monkeypatch, datetime(2026, 9, 14))
+        await self._seed(db_session, income=100000, spent_period=0, spent_today=0)
+
+        from src.bot.handlers.menu import _build_status
+
+        text, _ = await _build_status(1001)
+        assert f"🟢 {phrases.STATUS_ZONE_NORM}" in text
+
+    async def test_blue_zone_has_emoji(self, db_session, monkeypatch):
+        _freeze(monkeypatch, datetime(2026, 9, 14))
+        await self._seed(db_session, income=100000, spent_period=57500, spent_today=0)
+
+        from src.bot.handlers.menu import _build_status
+
+        text, _ = await _build_status(1001)
+        assert f"🔵 {phrases.STATUS_ZONE_SLIGHTLY_LOW}" in text
+
+    async def test_red_zone_shows_low_not_zero(self, db_session, monkeypatch):
+        _freeze(monkeypatch, datetime(2026, 9, 14))
+        await self._seed(db_session, income=100000, spent_period=95000, spent_today=0)
+
+        from src.bot.handlers.menu import _build_status
+
+        text, _ = await _build_status(1001)
+        assert f"🟡 {phrases.STATUS_ZONE_LOW}" in text
+        assert phrases.STATUS_ZONE_ZERO not in text
+
+    async def test_zero_daily_limit_shows_zero_zone(self, db_session, monkeypatch):
+        _freeze(monkeypatch, datetime(2026, 9, 14))
+        await self._seed(db_session, income=100000, spent_period=100000, spent_today=0)
+
+        from src.bot.handlers.menu import _build_status
+
+        text, _ = await _build_status(1001)
+        assert f"🔴 {phrases.STATUS_ZONE_ZERO}" in text
+
+    async def test_finish_zone_has_emoji(self, db_session, monkeypatch):
+        _freeze(monkeypatch, datetime(2026, 9, 28))
+        await self._seed(db_session, income=100000, spent_period=99000, spent_today=0)
+
+        from src.bot.handlers.menu import _build_status
+
+        text, _ = await _build_status(1001)
+        assert f"🟢 {phrases.STATUS_ZONE_FINISH}" in text
+
+    async def test_atas_zone_has_emoji(self, db_session, monkeypatch):
+        _freeze(monkeypatch, datetime(2026, 9, 28))
+        await self._seed(db_session, income=100000, spent_period=100000, spent_today=0)
+
+        from src.bot.handlers.menu import _build_status
+
+        text, _ = await _build_status(1001)
+        assert f"🔴 {phrases.STATUS_ZONE_ATAS}" in text
